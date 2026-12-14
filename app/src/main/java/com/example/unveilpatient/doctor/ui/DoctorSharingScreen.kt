@@ -1,0 +1,742 @@
+package com.example.unveilpatient.doctor.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.unveilpatient.ai.analysis.PatientAnalysisEngine
+import com.example.unveilpatient.ai.preprocessing.PatientDataPreprocessor
+import com.example.unveilpatient.data.local.HealthRecordEntity
+import com.example.unveilpatient.data.local.JournalEntryEntity
+import com.example.unveilpatient.data.local.PatientEntity
+import com.example.unveilpatient.data.repository.HealthRecordRepository
+import com.example.unveilpatient.data.repository.JournalRepository
+import com.example.unveilpatient.data.repository.PatientRepository
+import com.example.unveilpatient.doctor.protocol.*
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.*
+
+private val Navy = Color(0xFF061535)
+private val DarkNavy = Color(0xFF030B20)
+private val Cyan = Color(0xFF19C8E8)
+private val Green = Color(0xFF50E6B0)
+private val LightText = Color(0xFFB8C9DD)
+private val CardColor = Color(0xFF102647)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DoctorSharingScreen(
+    patientRepository: PatientRepository,
+    journalRepository: JournalRepository,
+    healthRecordRepository: HealthRecordRepository,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+
+    var sessionState by remember { mutableStateOf(SharingSessionState.DISCONNECTED) }
+    var selectedDoctor by remember { mutableStateOf<DoctorNode?>(null) }
+    var pinCodeInput by remember { mutableStateOf("") }
+    var showPinDialog by remember { mutableStateOf(false) }
+
+    // Data sources
+    var patient by remember { mutableStateOf<PatientEntity?>(null) }
+    var journalEntries by remember { mutableStateOf<List<JournalEntryEntity>>(emptyList()) }
+    var healthRecords by remember { mutableStateOf<List<HealthRecordEntity>>(emptyList()) }
+
+    // Selection toggles for preview
+    var includeProfile by remember { mutableStateOf(true) }
+    var includeAiSummary by remember { mutableStateOf(true) }
+    val selectedJournalIds = remember { mutableStateSetOf<Long>() }
+    val selectedRecordIds = remember { mutableStateSetOf<Long>() }
+
+    var transmittedPackage by remember { mutableStateOf<ConsultationPackage?>(null) }
+    var doctorFeedback by remember { mutableStateOf<DoctorConsultationFeedback?>(null) }
+    var isSimulatingFeedback by remember { mutableStateOf(false) }
+
+    var sharingMode by remember { mutableStateOf(0) } // 0: Simulated Discovery, 1: BLE Peripheral Mode
+
+    LaunchedEffect(Unit) {
+        val p = patientRepository.getPatient()
+        val j = journalRepository.getAllEntries().firstOrNull() ?: emptyList()
+        val r = healthRecordRepository.getAllRecords().firstOrNull() ?: emptyList()
+
+        patient = p
+        journalEntries = j
+        healthRecords = r
+
+        j.forEach { selectedJournalIds.add(it.id) }
+        r.forEach { selectedRecordIds.add(it.id) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(DarkNavy, Navy)))
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        // Top Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Share With Doctor", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Secure consultation sharing protocol", color = LightText, fontSize = 12.sp)
+            }
+            if (sessionState == SharingSessionState.ACTIVE_SESSION) {
+                Surface(
+                    color = Green.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        "● Active Session",
+                        color = Green,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TabButton(
+                title = "Simulated Discovery",
+                selected = sharingMode == 0,
+                onClick = { sharingMode = 0 },
+                modifier = Modifier.weight(1f)
+            )
+            TabButton(
+                title = "BLE Peripheral Mode",
+                selected = sharingMode == 1,
+                onClick = { sharingMode = 1 },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (sharingMode == 1) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                BlePeripheralScreen()
+            }
+        } else {
+            when (sessionState) {
+                SharingSessionState.DISCONNECTED -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, Cyan.copy(alpha = 0.3f))
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Bluetooth, null, tint = Cyan, modifier = Modifier.size(28.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("Secure Doctor Discovery", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Text("Scanning for nearby Unveil Doctor nodes via Bluetooth LE", color = LightText, fontSize = 12.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            Button(
+                                onClick = {
+                                    sessionState = SharingSessionState.SCANNING
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Default.Search, null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Scan For Nearby Doctors", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = DarkNavy),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                    ) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Default.Lock, null, tint = Green, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("End-to-End Encryption & Patient Control", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    "Nothing is transmitted automatically. You authenticate the doctor, preview the information, choose exactly what to share, and require explicit confirmation before any data leaves your device.",
+                                    color = LightText,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SharingSessionState.SCANNING -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("Nearby Doctor Nodes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Select a verified Unveil Doctor to establish a secure encrypted session.", color = LightText, fontSize = 13.sp)
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val nearbyDoctors = DoctorSharingManager.getNearbyDoctorNodes()
+                    nearbyDoctors.forEach { doc ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedDoctor = doc
+                                    showPinDialog = true
+                                },
+                            colors = CardDefaults.cardColors(containerColor = CardColor),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, Cyan.copy(alpha = 0.4f))
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(Cyan.copy(alpha = 0.15f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.LocalHospital, null, tint = Cyan)
+                                    }
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(doc.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                        Text(doc.specialty, color = Cyan, fontSize = 12.sp)
+                                        Text(doc.clinicName, color = LightText, fontSize = 11.sp)
+                                    }
+                                    Surface(
+                                        color = Green.copy(alpha = 0.15f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(doc.signalStrength, color = Green, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Security Fingerprint: ${doc.securityFingerprint}", color = LightText.copy(alpha = 0.7f), fontSize = 10.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { sessionState = SharingSessionState.DISCONNECTED },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LightText)
+                    ) {
+                        Text("Cancel Scan")
+                    }
+                }
+            }
+
+            SharingSessionState.AUTHENTICATING -> {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Cyan, modifier = Modifier.size(54.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Text("Establishing Secure Handshake...", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Verifying cryptographic pairing fingerprint with ${selectedDoctor?.name}", color = LightText, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+
+            SharingSessionState.PREVIEW_SELECTION -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Green.copy(alpha = 0.3f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.VerifiedUser, null, tint = Green, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Authenticated with ${selectedDoctor?.name}", color = Green, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Review and select what information you wish to include in the secure consultation package.", color = LightText, fontSize = 12.sp)
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = includeProfile,
+                                onCheckedChange = { includeProfile = it },
+                                colors = CheckboxDefaults.colors(checkedColor = Cyan, uncheckedColor = LightText)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Patient Profile Details", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Name, age, gender, occupation, and main concern", color = LightText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = includeAiSummary,
+                                onCheckedChange = { includeAiSummary = it },
+                                colors = CheckboxDefaults.colors(checkedColor = Cyan, uncheckedColor = LightText)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("AI Consultation Summary", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Observations, recurring patterns, changes over time, and doctor questions", color = LightText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Select Journal Observations (${selectedJournalIds.size}/${journalEntries.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (journalEntries.isEmpty()) {
+                                Text("No journal entries available.", color = LightText, fontSize = 12.sp)
+                            } else {
+                                journalEntries.take(5).forEach { entry ->
+                                    val isSelected = selectedJournalIds.contains(entry.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (isSelected) selectedJournalIds.remove(entry.id)
+                                                else selectedJournalIds.add(entry.id)
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { checked ->
+                                                if (checked) selectedJournalIds.add(entry.id)
+                                                else selectedJournalIds.remove(entry.id)
+                                            },
+                                            colors = CheckboxDefaults.colors(checkedColor = Cyan, uncheckedColor = LightText)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(entry.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(entry.category, color = LightText, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("Select Health Records (${selectedRecordIds.size}/${healthRecords.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (healthRecords.isEmpty()) {
+                                Text("No health records available.", color = LightText, fontSize = 12.sp)
+                            } else {
+                                healthRecords.take(5).forEach { record ->
+                                    val isSelected = selectedRecordIds.contains(record.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (isSelected) selectedRecordIds.remove(record.id)
+                                                else selectedRecordIds.add(record.id)
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { checked ->
+                                                if (checked) selectedRecordIds.add(record.id)
+                                                else selectedRecordIds.remove(record.id)
+                                            },
+                                            colors = CheckboxDefaults.colors(checkedColor = Cyan, uncheckedColor = LightText)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(record.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(record.category, color = LightText, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Button(
+                        onClick = {
+                            sessionState = SharingSessionState.TRANSMITTING
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Confirm & Encrypt Transmission", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
+                }
+            }
+
+            SharingSessionState.TRANSMITTING -> {
+                LaunchedEffect(Unit) {
+                    val (sessionId, nonce) = DoctorSharingManager.generateSessionCredentials()
+
+                    val profileMap = if (includeProfile && patient != null) {
+                        mapOf(
+                            "name" to patient!!.name,
+                            "age" to patient!!.age.toString(),
+                            "gender" to patient!!.gender,
+                            "occupation" to patient!!.occupation,
+                            "mainConcern" to patient!!.mainConcern
+                        )
+                    } else emptyMap()
+
+                    val aiText = if (includeAiSummary && patient != null) {
+                        val prepared = PatientDataPreprocessor.prepare(
+                            patient!!,
+                            journalEntries.filter { selectedJournalIds.contains(it.id) },
+                            healthRecords.filter { selectedRecordIds.contains(it.id) }
+                        )
+                        val analysis = PatientAnalysisEngine.analyse(prepared)
+                        analysis.doctorQuestions.joinToString("\n") { "• $it" }
+                    } else ""
+
+                    val selJournals = journalEntries.filter { selectedJournalIds.contains(it.id) }.map {
+                        mapOf("title" to it.title, "category" to it.category, "description" to it.description)
+                    }
+
+                    val selRecords = healthRecords.filter { selectedRecordIds.contains(it.id) }.map {
+                        mapOf("title" to it.title, "category" to it.category, "notes" to it.notes)
+                    }
+
+                    transmittedPackage = DoctorSharingManager.buildEncryptedPackage(
+                        sessionId = sessionId,
+                        nonce = nonce,
+                        includeProfile = includeProfile,
+                        profileDetails = profileMap,
+                        includeAiSummary = includeAiSummary,
+                        aiSummaryText = aiText,
+                        selectedJournals = selJournals,
+                        selectedRecords = selRecords
+                    )
+
+                    kotlinx.coroutines.delay(1800)
+                    sessionState = SharingSessionState.ACTIVE_SESSION
+                }
+
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Green, modifier = Modifier.size(54.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Text("Encrypting & Transmitting Package...", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Establishing secure ephemeral session key with ${selectedDoctor?.name}", color = LightText, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+
+            SharingSessionState.ACTIVE_SESSION -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, Green.copy(alpha = 0.4f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Security, null, tint = Green, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text("Secure Session Active", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    Text("Connected to ${selectedDoctor?.name} (${selectedDoctor?.clinicName})", color = LightText, fontSize = 12.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            transmittedPackage?.let { pkg ->
+                                Surface(
+                                    color = DarkNavy,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("Session ID: ${pkg.sessionId}", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Token: ${pkg.sessionToken}", color = LightText, fontSize = 11.sp)
+                                        Text("Expires: ${SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(pkg.expiresAt))}", color = LightText, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = CardColor),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.MedicalServices, null, tint = Cyan, modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("Doctor Consultation Protocol", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (doctorFeedback == null) {
+                                if (isSimulatingFeedback) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(color = Cyan, modifier = Modifier.size(20.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("Waiting for doctor review & notes...", color = LightText, fontSize = 13.sp)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            isSimulatingFeedback = true
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(1500)
+                                                doctorFeedback = DoctorSharingManager.simulateDoctorFeedback(selectedDoctor?.name ?: "Doctor")
+                                                isSimulatingFeedback = false
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Receive Doctor Notes & Review Status", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            } else {
+                                val fb = doctorFeedback!!
+                                Text("Consultation Notes from ${fb.doctorName}:", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(fb.consultationNotes, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Follow-Up Status:", color = Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(fb.followUpNotes, color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = {
+                            sessionState = SharingSessionState.TERMINATED
+                            selectedDoctor = null
+                            transmittedPackage = null
+                            doctorFeedback = null
+                        },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828), contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Terminate Session & Clear Credentials", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            SharingSessionState.TERMINATED -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.CheckCircle, null, tint = Green, modifier = Modifier.size(64.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Session Safely Terminated", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Temporary session credentials and cache have been securely cleared.", color = LightText, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            sessionState = SharingSessionState.DISCONNECTED
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Start New Sharing Session", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+      }
+    }
+
+    if (showPinDialog && selectedDoctor != null) {
+        AlertDialog(
+            onDismissRequest = {
+                showPinDialog = false
+                selectedDoctor = null
+            },
+            title = { Text("Authenticate Doctor") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Verify security fingerprint for ${selectedDoctor!!.name}:", color = LightText, fontSize = 13.sp)
+                    Text(selectedDoctor!!.securityFingerprint, color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = pinCodeInput,
+                        onValueChange = { pinCodeInput = it },
+                        label = { Text("Enter 4-Digit Pairing PIN") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Cyan,
+                            unfocusedBorderColor = LightText
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPinDialog = false
+                        pinCodeInput = ""
+                        sessionState = SharingSessionState.AUTHENTICATING
+                        scope.launch {
+                            kotlinx.coroutines.delay(1200)
+                            sessionState = SharingSessionState.PREVIEW_SELECTION
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy)
+                ) {
+                    Text("Authenticate", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPinDialog = false
+                    selectedDoctor = null
+                }) {
+                    Text("Cancel", color = LightText)
+                }
+            },
+            containerColor = CardColor,
+            titleContentColor = Color.White,
+            textContentColor = LightText
+        )
+    }
+}
+
+@Composable
+private fun TabButton(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Cyan else CardColor,
+        border = BorderStroke(1.dp, if (selected) Cyan else Cyan.copy(alpha = 0.3f))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = title,
+                color = if (selected) Navy else Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
