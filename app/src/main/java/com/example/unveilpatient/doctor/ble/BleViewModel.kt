@@ -3,13 +3,12 @@ package com.example.unveilpatient.doctor.ble
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.unveilpatient.data.local.UnveilDatabase
-import com.example.unveilpatient.doctor.protocol.DoctorDataRequest
-import com.example.unveilpatient.doctor.protocol.DoctorSharingManager
-import com.example.unveilpatient.doctor.security.UnveilCryptoManager
+import com.unveil.core.protocol.ClinicQrPayloadV2
+import com.unveil.core.protocol.DoctorTakeHomePlanV2
+import com.unveil.core.protocol.MaskedBriefingV2
+import com.unveil.core.protocol.WipeReceiptV2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 class BleViewModel : ViewModel() {
@@ -23,119 +22,48 @@ class BleViewModel : ViewModel() {
         return repository!!
     }
 
-    fun bleState(context: Context): StateFlow<BleConnectionState> {
-        return getRepo(context).bleState
-    }
-
-    fun incomingRequest(context: Context): StateFlow<DoctorDataRequest?> {
-        return getRepo(context).incomingRequest
-    }
-
-    fun connectedDeviceName(context: Context): StateFlow<String?> {
-        return getRepo(context).connectedDeviceName
-    }
-
-    fun isAdvertising(context: Context): StateFlow<Boolean> {
-        return getRepo(context).isAdvertising
-    }
+    fun bleState(context: Context): StateFlow<BleConnectionState> = getRepo(context).bleState
+    fun connectedDeviceName(context: Context): StateFlow<String?> = getRepo(context).connectedDeviceName
+    fun isAdvertising(context: Context): StateFlow<Boolean> = getRepo(context).isAdvertising
+    fun transferProgressPct(context: Context): StateFlow<Float> = getRepo(context).transferProgressPct
+    fun activeTrustMatchCode(context: Context): StateFlow<String?> = getRepo(context).activeTrustMatchCode
+    fun receivedTakeHomePlan(context: Context): StateFlow<DoctorTakeHomePlanV2?> = getRepo(context).receivedTakeHomePlan
+    fun receivedWipeReceipt(context: Context): StateFlow<WipeReceiptV2?> = getRepo(context).receivedWipeReceipt
+    fun statusDetail(context: Context): StateFlow<String?> = getRepo(context).statusDetail
 
     fun checkBluetooth(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                getRepo(context).checkBluetoothState()
-            } catch (e: Exception) {
-                // Prevent stale loading state on exception
-            }
+            runCatching { getRepo(context).checkBluetoothState() }
         }
     }
 
     fun startAdvertising(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                getRepo(context).startAdvertising()
-            } catch (e: Exception) {
-                // Prevent stale loading state on exception
-            }
+            runCatching { getRepo(context).startAdvertising() }
         }
     }
 
     fun stopAdvertising(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                getRepo(context).stopAdvertising()
-            } catch (e: Exception) {
-                // Prevent stale loading state on exception
-            }
+            runCatching { getRepo(context).stopAdvertising() }
         }
     }
 
     fun disconnect(context: Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                getRepo(context).disconnect()
-            } catch (e: Exception) {
-                // Prevent stale loading state on exception
-            }
+            runCatching { getRepo(context).disconnect() }
         }
     }
 
-    fun rejectRequest(context: Context) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                getRepo(context).rejectRequest()
-            } catch (e: Exception) {
-                // Handle exception
-            }
-        }
-    }
-
-    fun approveAndTransfer(
+    fun pushMaskedBriefing(
         context: Context,
-        request: DoctorDataRequest,
-        approvedCategories: List<String>,
-        rejectedCategories: List<String>
+        clinicQr: ClinicQrPayloadV2?,
+        briefing: MaskedBriefingV2,
+        onComplete: (Result<UnveilBleRepository.PushOutcome>) -> Unit = {}
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val db = UnveilDatabase.getInstance(context)
-                val patient = db.patientDao().getPatient()
-                val issues = db.healthIssueDao().getAllIssues().firstOrNull() ?: emptyList()
-                val records = db.healthRecordDao().getAllRecords().firstOrNull() ?: emptyList()
-                val journals = db.journalEntryDao().getAllEntries().firstOrNull() ?: emptyList()
-
-                val includeProfile = approvedCategories.contains("PROFILE")
-                val includeHealthIssues = approvedCategories.contains("HEALTH_ISSUES")
-                val includeHealthRecords = approvedCategories.contains("HEALTH_RECORDS")
-                val includeJournalEntries = approvedCategories.contains("JOURNAL_ENTRIES")
-                val includeAiSummary = approvedCategories.contains("AI_SUMMARY")
-
-                val payload = DoctorSharingManager.buildRealConsultationPayload(
-                    sessionId = request.sessionId,
-                    patient = patient,
-                    healthIssues = issues,
-                    healthRecords = records,
-                    journalEntries = journals,
-                    aiSummaryText = "Patient approved consultation data transfer for request ${request.requestId}",
-                    includeProfile = includeProfile,
-                    includeHealthIssues = includeHealthIssues,
-                    includeHealthRecords = includeHealthRecords,
-                    includeJournalEntries = includeJournalEntries,
-                    includeAiSummary = includeAiSummary
-                )
-
-                val keyPair = UnveilCryptoManager.generateEphemeralKeyPair()
-                val sessionKey = UnveilCryptoManager.deriveSessionKey(
-                    keyPair.private,
-                    keyPair.public.encoded,
-                    "UNVEIL_SALT_V1".toByteArray(Charsets.UTF_8),
-                    "UNVEIL_INFO_V1".toByteArray(Charsets.UTF_8)
-                )
-
-                val chunks = DoctorSharingManager.chunkPayload(payload, request.sessionId, sessionKey, maxChunkSize = 180)
-                getRepo(context).sendDataResponse(chunks)
-            } catch (e: Exception) {
-                // Handle error
-            }
+            val result = getRepo(context).pushMaskedBriefingV2(clinicQr, briefing)
+            onComplete(result)
         }
     }
 

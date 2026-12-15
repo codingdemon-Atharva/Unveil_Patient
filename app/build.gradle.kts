@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
 
@@ -58,6 +59,19 @@ dependencies {
     // SQLCipher encrypted SQLite
     implementation("net.zetetic:sqlcipher-android:${libs.versions.sqlcipher.get()}@aar")
     implementation(libs.androidx.sqlite)
+
+    // Serialization, Biometric, QR
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.biometric)
+    implementation(libs.zxing.core)
+
+    // CameraX, MediaPipe Face Blendshapes, LiteRT-LM (NPU/GPU/CPU)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.mediapipe.tasks.vision)
+    implementation(libs.litertlm.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

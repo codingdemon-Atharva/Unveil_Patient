@@ -38,18 +38,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.unveilpatient.data.local.JournalEntryEntity
 import com.example.unveilpatient.data.repository.JournalRepository
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.sanctuarySwitchColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val JournalNavy = Color(0xFF061535)
-private val JournalDarkNavy = Color(0xFF030B20)
-private val JournalCyan = Color(0xFF19C8E8)
-private val JournalGreen = Color(0xFF50E6B0)
-private val JournalLightText = Color(0xFFB8C9DD)
-private val JournalCard = Color(0xFF102647)
+private val JournalNavy = SanctuaryColors.SecondaryFoam
+private val JournalDarkNavy = SanctuaryColors.WarmCupCream
+private val JournalCyan = SanctuaryColors.SirenForestGreen
+private val JournalGreen = SanctuaryColors.MatchaSage
+private val JournalLightText = SanctuaryColors.MochaMuted
+private val JournalCard = SanctuaryColors.OatMilkWhite
+private val JournalInk = SanctuaryColors.EspressoInk
+private val JournalBorder = SanctuaryColors.ParchmentBorder
+private val JournalRed = SanctuaryColors.TerracottaAlert
 
 val journalCategories = listOf(
     "Physical",
@@ -73,12 +79,12 @@ val journalMoods = listOf(
 
 fun getCategoryColor(category: String): Color {
     return when (category) {
-        "Physical" -> Color(0xFF19C8E8)
-        "Emotional" -> Color(0xFF50E6B0)
-        "Behavioural" -> Color(0xFFFFB74D)
-        "Sleep" -> Color(0xFF7E57C2)
-        "Appetite" -> Color(0xFF26A69A)
-        else -> Color(0xFF4FC3F7)
+        "Physical" -> Color(0xFF006241)
+        "Emotional" -> Color(0xFF3E7C59)
+        "Behavioural" -> Color(0xFF9C6639)
+        "Sleep" -> Color(0xFF4A6572)
+        "Appetite" -> Color(0xFF2D6A4F)
+        else -> Color(0xFF5E503F)
     }
 }
 
@@ -139,7 +145,7 @@ fun JournalScreen(
                             text = if (showForm) {
                                 if (editingEntry != null) "Edit Entry" else "New Entry"
                             } else "Daily Journal",
-                            color = Color.White,
+                            color = JournalInk,
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
                         )
@@ -164,7 +170,7 @@ fun JournalScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color.White
+                            tint = JournalInk
                         )
                     }
                 },
@@ -207,7 +213,7 @@ fun JournalScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 4.dp)
                 ) {
                     // Search Bar
                     OutlinedTextField(
@@ -216,7 +222,7 @@ fun JournalScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp),
-                        placeholder = { Text("Search entries...", color = JournalLightText.copy(alpha = 0.6f)) },
+                        placeholder = { Text("Search entries...", color = JournalLightText.copy(alpha = 0.7f)) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = JournalCyan) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -227,14 +233,7 @@ fun JournalScreen(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = JournalCyan,
-                            unfocusedBorderColor = JournalLightText.copy(alpha = 0.4f),
-                            focusedContainerColor = JournalCard,
-                            unfocusedContainerColor = JournalCard
-                        )
+                        colors = sanctuaryTextFieldColors(containerColor = JournalCard)
                     )
 
                     // Category Filter Chips
@@ -252,7 +251,7 @@ fun JournalScreen(
                                 label = { Text("All (${entries.size})") },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = JournalCyan,
-                                    selectedLabelColor = JournalNavy,
+                                    selectedLabelColor = Color.White,
                                     containerColor = JournalCard,
                                     labelColor = JournalLightText
                                 )
@@ -263,18 +262,18 @@ fun JournalScreen(
                             FilterChip(
                                 selected = aiFilterOnly,
                                 onClick = { aiFilterOnly = !aiFilterOnly },
-                                label = { Text("✦ AI Approved") },
+                                label = { Text("AI Approved") },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Default.Psychology,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
-                                        tint = if (aiFilterOnly) JournalNavy else JournalGreen
+                                        tint = if (aiFilterOnly) Color.White else JournalGreen
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = JournalGreen,
-                                    selectedLabelColor = JournalNavy,
+                                    selectedLabelColor = Color.White,
                                     containerColor = JournalCard,
                                     labelColor = JournalGreen
                                 )
@@ -292,7 +291,7 @@ fun JournalScreen(
                                 label = { Text("$cat ($count)") },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = getCategoryColor(cat),
-                                    selectedLabelColor = JournalNavy,
+                                    selectedLabelColor = Color.White,
                                     containerColor = JournalCard,
                                     labelColor = JournalLightText
                                 )
@@ -471,7 +470,7 @@ fun JournalScreen(
     showDeleteDialog?.let { entry ->
         AlertDialog(
             onDismissRequest = { showDeleteDialog = null },
-            title = { Text("Delete Entry?", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Delete Entry?", color = JournalInk, fontWeight = FontWeight.Bold) },
             text = { Text("This entry will be permanently removed from your private journal.", color = JournalLightText) },
             containerColor = JournalCard,
             confirmButton = {
@@ -482,7 +481,7 @@ fun JournalScreen(
                         }
                         showDeleteDialog = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
+                    colors = ButtonDefaults.buttonColors(containerColor = JournalRed, contentColor = Color.White)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
@@ -523,7 +522,7 @@ private fun DateSectionHeader(dateHeader: String, count: Int) {
         }
 
         Surface(
-            color = JournalCard,
+            color = SanctuaryColors.SecondaryFoam,
             shape = RoundedCornerShape(12.dp)
         ) {
             Text(
@@ -593,17 +592,16 @@ private fun JournalForm(
         ).show()
     }
 
-    // FULLY SCROLLABLE COLUMN for form view
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .padding(horizontal = 4.dp, vertical = 12.dp)
     ) {
 
         Text(
             text = if (isEditing) "Edit Journal Entry" else "Record an Experience",
-            color = Color.White,
+            color = JournalInk,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
@@ -623,7 +621,7 @@ private fun JournalForm(
                 .clickable { showDatePicker() },
             colors = CardDefaults.cardColors(containerColor = JournalCard),
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, JournalCyan.copy(alpha = 0.3f))
+            border = BorderStroke(1.dp, JournalBorder)
         ) {
             Row(
                 modifier = Modifier.padding(14.dp),
@@ -642,7 +640,7 @@ private fun JournalForm(
                         Text("Entry Date & Time", color = JournalLightText, style = MaterialTheme.typography.labelSmall)
                         Text(
                             SimpleDateFormat("EEE, dd MMM yyyy 'at' hh:mm a", Locale.getDefault()).format(Date(entryTimestamp)),
-                            color = Color.White,
+                            color = JournalInk,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
@@ -676,7 +674,7 @@ private fun JournalForm(
         // Category Selection
         Text(
             "Category*",
-            color = Color.White,
+            color = JournalInk,
             fontWeight = FontWeight.Bold,
             fontSize = 15.sp
         )
@@ -700,7 +698,7 @@ private fun JournalForm(
                     onClick = { onCategoryChange(cat) },
                     shape = RoundedCornerShape(20.dp),
                     color = if (selected) catColor else JournalCard,
-                    border = BorderStroke(1.dp, if (selected) catColor else JournalLightText.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, if (selected) catColor else JournalBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -710,12 +708,12 @@ private fun JournalForm(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (selected) JournalNavy else catColor)
+                                .background(if (selected) Color.White else catColor)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = cat,
-                            color = if (selected) JournalNavy else Color.White,
+                            color = if (selected) Color.White else JournalInk,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 13.sp
                         )
@@ -729,7 +727,7 @@ private fun JournalForm(
         // Mood Selection
         Text(
             "How were you feeling?",
-            color = Color.White,
+            color = JournalInk,
             fontWeight = FontWeight.Bold,
             fontSize = 15.sp
         )
@@ -746,11 +744,11 @@ private fun JournalForm(
                     onClick = { onMoodChange(if (selected) "" else item) },
                     shape = RoundedCornerShape(20.dp),
                     color = if (selected) JournalGreen else JournalCard,
-                    border = BorderStroke(1.dp, if (selected) JournalGreen else JournalLightText.copy(alpha = 0.2f))
+                    border = BorderStroke(1.dp, if (selected) JournalGreen else JournalBorder)
                 ) {
                     Text(
                         text = item,
-                        color = if (selected) JournalNavy else JournalLightText,
+                        color = if (selected) Color.White else JournalLightText,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -776,7 +774,7 @@ private fun JournalForm(
         ) {
             Text(
                 "Intensity Rating",
-                color = Color.White,
+                color = JournalInk,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
             )
@@ -797,7 +795,7 @@ private fun JournalForm(
             colors = SliderDefaults.colors(
                 thumbColor = JournalCyan,
                 activeTrackColor = JournalCyan,
-                inactiveTrackColor = JournalCard
+                inactiveTrackColor = JournalBorder
             )
         )
 
@@ -805,9 +803,11 @@ private fun JournalForm(
 
         // AI Permission Card (Requirement: OFF by default, patient controllable)
         Card(
-            colors = CardDefaults.cardColors(containerColor = JournalCard),
+            colors = CardDefaults.cardColors(
+                containerColor = if (includeInAi) SanctuaryColors.MintWash else JournalCard
+            ),
             shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, if (includeInAi) JournalGreen.copy(alpha = 0.5f) else Color.Transparent)
+            border = BorderStroke(1.dp, if (includeInAi) JournalGreen.copy(alpha = 0.45f) else JournalBorder)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -825,7 +825,7 @@ private fun JournalForm(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             "AI Analysis Permission",
-                            color = Color.White,
+                            color = JournalInk,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -834,12 +834,7 @@ private fun JournalForm(
                     Switch(
                         checked = includeInAi,
                         onCheckedChange = onAiChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = JournalNavy,
-                            checkedTrackColor = JournalGreen,
-                            uncheckedThumbColor = JournalLightText,
-                            uncheckedTrackColor = JournalNavy
-                        )
+                        colors = sanctuarySwitchColors(JournalGreen)
                     )
                 }
 
@@ -849,7 +844,7 @@ private fun JournalForm(
                     text = if (includeInAi) {
                         "Approved: This entry will be included in your private, on-device AI pattern analysis."
                     } else {
-                        "Private (Default): This entry is kept strictly private and will NOT be included in AI analysis."
+                        "Private (Default): This entry stays locked inside your journal and is excluded from AI."
                     },
                     color = if (includeInAi) JournalGreen else JournalLightText,
                     style = MaterialTheme.typography.bodySmall
@@ -860,12 +855,13 @@ private fun JournalForm(
         if (errorMessage != null) {
             Spacer(modifier = Modifier.height(14.dp))
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3E1316)),
-                shape = RoundedCornerShape(10.dp)
+                colors = CardDefaults.cardColors(containerColor = SanctuaryColors.TerracottaWash),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, JournalRed.copy(alpha = 0.3f))
             ) {
                 Text(
                     errorMessage,
-                    color = Color(0xFFFF8A80),
+                    color = JournalRed,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(12.dp)
                 )
@@ -887,9 +883,13 @@ private fun JournalForm(
                     .weight(1f)
                     .height(50.dp),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, JournalLightText.copy(alpha = 0.5f))
+                border = BorderStroke(1.dp, JournalBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = JournalCard,
+                    contentColor = JournalInk
+                )
             ) {
-                Text("Cancel", color = Color.White)
+                Text("Cancel")
             }
 
             Button(
@@ -899,7 +899,7 @@ private fun JournalForm(
                     .height(50.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = JournalCyan,
-                    contentColor = JournalNavy
+                    contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -927,17 +927,7 @@ private fun JournalTextField(
         modifier = Modifier.fillMaxWidth(),
         minLines = minLines,
         shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
-            focusedBorderColor = JournalCyan,
-            unfocusedBorderColor = JournalLightText.copy(alpha = 0.4f),
-            focusedLabelColor = JournalCyan,
-            unfocusedLabelColor = JournalLightText,
-            cursorColor = JournalCyan,
-            focusedContainerColor = JournalCard,
-            unfocusedContainerColor = JournalCard
-        )
+        colors = sanctuaryTextFieldColors(containerColor = JournalCard)
     )
 }
 
@@ -954,7 +944,7 @@ private fun JournalEntryCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = JournalCard),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        border = BorderStroke(1.dp, JournalBorder)
     ) {
         Column(
             modifier = Modifier.padding(16.dp)
@@ -966,7 +956,7 @@ private fun JournalEntryCard(
             ) {
                 // Category badge
                 Surface(
-                    color = catColor.copy(alpha = 0.15f),
+                    color = catColor.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Row(
@@ -1001,7 +991,7 @@ private fun JournalEntryCard(
 
             Text(
                 text = entry.title,
-                color = Color.White,
+                color = JournalInk,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1023,7 +1013,7 @@ private fun JournalEntryCard(
                 ) {
                     entry.mood?.takeIf { it.isNotBlank() }?.let { mood ->
                         Surface(
-                            color = JournalGreen.copy(alpha = 0.12f),
+                            color = SanctuaryColors.MintWash,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
@@ -1038,12 +1028,12 @@ private fun JournalEntryCard(
 
                     entry.intensity?.let { intensity ->
                         Surface(
-                            color = JournalCyan.copy(alpha = 0.12f),
+                            color = SanctuaryColors.CaramelWash,
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
                                 text = "Intensity: $intensity/10",
-                                color = JournalCyan,
+                                color = SanctuaryColors.CaramelWarmth,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1055,7 +1045,7 @@ private fun JournalEntryCard(
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 12.dp),
-                color = Color.White.copy(alpha = 0.08f)
+                color = JournalBorder
             )
 
             // AI Permission Toggle directly on card
@@ -1084,12 +1074,7 @@ private fun JournalEntryCard(
                     Switch(
                         checked = entry.includeInAiAnalysis,
                         onCheckedChange = onAiPermissionChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = JournalNavy,
-                            checkedTrackColor = JournalGreen,
-                            uncheckedThumbColor = JournalLightText,
-                            uncheckedTrackColor = JournalNavy
-                        ),
+                        colors = sanctuarySwitchColors(JournalGreen),
                         modifier = Modifier.height(24.dp)
                     )
 
@@ -1114,7 +1099,7 @@ private fun JournalEntryCard(
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "Delete",
-                            tint = Color(0xFFFF6B6B),
+                            tint = JournalRed,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1141,7 +1126,7 @@ private fun EmptyJournalState(
             modifier = Modifier.padding(24.dp)
         ) {
             Surface(
-                color = JournalCyan.copy(alpha = 0.12f),
+                color = SanctuaryColors.MintWash,
                 shape = CircleShape,
                 modifier = Modifier.size(70.dp)
             ) {
@@ -1159,7 +1144,7 @@ private fun EmptyJournalState(
 
             Text(
                 text = if (isFiltered) "No matching entries found" else "Your journal starts here",
-                color = Color.White,
+                color = JournalInk,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -1192,7 +1177,7 @@ private fun EmptyJournalState(
                     onClick = onAddFirstEntry,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = JournalCyan,
-                        contentColor = JournalNavy
+                        contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(14.dp)
                 ) {

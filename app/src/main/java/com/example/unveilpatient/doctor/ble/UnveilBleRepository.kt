@@ -21,14 +21,43 @@ import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.unveilpatient.data.local.ConsentBlackBoxLedger
+import com.example.unveilpatient.data.local.ConsentBlackBoxRepository
+import com.example.unveilpatient.data.local.UnveilDatabase
 import com.example.unveilpatient.doctor.protocol.DoctorDataRequest
-import com.example.unveilpatient.doctor.protocol.TransferChunkDto
+import com.unveil.core.crypto.UnveilCryptoV2
+import com.unveil.core.protocol.BinaryChunkCodec
+import com.unveil.core.protocol.ChunkReassembler
+import com.unveil.core.protocol.ClinicQrPayloadV2
+import com.unveil.core.protocol.DoctorTakeHomePlanV2
+import com.unveil.core.protocol.MaskedBriefingV2
+import com.unveil.core.protocol.PatientEcdhHandshakeV2
+import com.unveil.core.protocol.SessionReadyV2
+import com.unveil.core.protocol.UnveilProtocolV2
+import com.unveil.core.protocol.WindowAckV2
+import com.unveil.core.protocol.WipeReceiptV2
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONObject
-import java.util.UUID
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.security.KeyPair
+import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * Unveil Patient BLE V2 GATT Server Repository (Patient-Owned Push).
+ *
+ * Streams 20-byte UNV2 binary frames protected by CRC-16-CCITT (0x1021),
+ * GZIP compression, secp256r1 ECDH + HKDF-SHA256 + deterministic 96-bit anti-replay AES-256-GCM.
+ */
 @SuppressLint("MissingPermission")
 class UnveilBleRepository(private val context: Context) {
 
@@ -36,14 +65,29 @@ class UnveilBleRepository(private val context: Context) {
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
     private val bluetoothLeAdvertiser: BluetoothLeAdvertiser? = bluetoothAdapter?.bluetoothLeAdvertiser
 
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val jsonCodec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val chunkReassembler = ChunkReassembler()
+    private val notifyMutex = Mutex()
+
     private var gattServer: BluetoothGattServer? = null
     private var connectedDevice: BluetoothDevice? = null
     private var activeSessionId: String? = null
     private var currentConnectionId: Long = 0L
+    private var negotiatedMtu: Int = 247
+
+    private var ephemeralKeyPair: KeyPair? = null
+    private var sessionMaterial: UnveilCryptoV2.DerivedSessionMaterial? = null
+    private val messageIdSeq = AtomicInteger(1)
+    private var txCounter: Long = 1L
+    private var lastAcceptedRxCounter: Long = -1L
+    private var pendingNotifyAck: CompletableDeferred<Int>? = null
+    private val lastSentFrames = mutableListOf<ByteArray>()
 
     private val _bleState = MutableStateFlow<BleConnectionState>(BleConnectionState.Idle)
     val bleState: StateFlow<BleConnectionState> = _bleState.asStateFlow()
 
+    @Deprecated("Doctor-pull requests are disabled in UNV2")
     private val _incomingRequest = MutableStateFlow<DoctorDataRequest?>(null)
     val incomingRequest: StateFlow<DoctorDataRequest?> = _incomingRequest.asStateFlow()
 
@@ -53,27 +97,39 @@ class UnveilBleRepository(private val context: Context) {
     private val _isAdvertising = MutableStateFlow(false)
     val isAdvertising: StateFlow<Boolean> = _isAdvertising.asStateFlow()
 
+    private val _transferProgressPct = MutableStateFlow(0f)
+    val transferProgressPct: StateFlow<Float> = _transferProgressPct.asStateFlow()
+
+    private val _activeTrustMatchCode = MutableStateFlow<String?>(null)
+    val activeTrustMatchCode: StateFlow<String?> = _activeTrustMatchCode.asStateFlow()
+
+    private val _receivedTakeHomePlan = MutableStateFlow<DoctorTakeHomePlanV2?>(null)
+    val receivedTakeHomePlan: StateFlow<DoctorTakeHomePlanV2?> = _receivedTakeHomePlan.asStateFlow()
+
+    private val _receivedWipeReceipt = MutableStateFlow<WipeReceiptV2?>(null)
+    val receivedWipeReceipt: StateFlow<WipeReceiptV2?> = _receivedWipeReceipt.asStateFlow()
+
+    private val _statusDetail = MutableStateFlow<String?>(null)
+    val statusDetail: StateFlow<String?> = _statusDetail.asStateFlow()
+
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            super.onStartSuccess(settingsInEffect)
             _isAdvertising.value = true
             _bleState.value = BleConnectionState.Advertising
-            Log.d(TAG, "UnveilBLE: Advertising callback SUCCESS! Settings: mode=${settingsInEffect?.mode}, txPower=${settingsInEffect?.txPowerLevel}, timeout=${settingsInEffect?.timeout}")
+            Log.d(TAG, "UNV2 BLE beacon active (${UnveilProtocolV2.SERVICE_UUID_V2})")
         }
 
         override fun onStartFailure(errorCode: Int) {
-            super.onStartFailure(errorCode)
             _isAdvertising.value = false
             val errorMsg = when (errorCode) {
-                ADVERTISE_FAILED_ALREADY_STARTED -> "Advertising already started (Code 1)"
-                ADVERTISE_FAILED_DATA_TOO_LARGE -> "Data is too large (Code 2): Payload exceeds 31-byte BLE limit. Device name excluded."
-                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "Advertising feature unsupported on this device (Code 3)"
-                ADVERTISE_FAILED_INTERNAL_ERROR -> "Internal advertising error (Code 4)"
-                ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "Too many advertisers (Code 5)"
-                else -> "Unknown advertising error (code $errorCode)"
+                ADVERTISE_FAILED_ALREADY_STARTED -> "Advertising already started"
+                ADVERTISE_FAILED_DATA_TOO_LARGE -> "Advertising payload exceeds 31 bytes"
+                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "BLE peripheral advertising unsupported"
+                ADVERTISE_FAILED_INTERNAL_ERROR -> "Internal BLE advertising error"
+                ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "Too many BLE advertisers"
+                else -> "BLE advertising error ($errorCode)"
             }
             _bleState.value = BleConnectionState.Error(errorMsg)
-            Log.e(TAG, "UnveilBLE: Advertising callback FAILURE! Error code: $errorCode -> $errorMsg")
         }
     }
 
@@ -81,53 +137,51 @@ class UnveilBleRepository(private val context: Context) {
         private val connectionInstanceToken = ++currentConnectionId
 
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            super.onServiceAdded(status, service)
-            Log.d(TAG, "UnveilBLE: GATT Service registration callback: status=$status (0=SUCCESS), uuid=${service.uuid}")
-
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (_bleState.value is BleConnectionState.Starting) {
                     executeStartAdvertising()
                 }
             } else {
-                _bleState.value = BleConnectionState.Error("GATT Service registration failed with status $status")
-                Log.e(TAG, "UnveilBLE: GATT Service registration failed with status $status")
+                _bleState.value = BleConnectionState.Error("GATT service add failed ($status)")
             }
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            super.onConnectionStateChange(device, status, newState)
             if (connectionInstanceToken != currentConnectionId) return
-
-            val deviceName = device.name ?: "Unknown Doctor Device"
+            val deviceName = try { device.name } catch (_: Exception) { null } ?: "Clinic Receiver"
             val deviceAddress = device.address
-
-            Log.d(TAG, "UnveilBLE: Connection state change: device=$deviceName ($deviceAddress), status=$status, newState=$newState")
 
             if (newState == BluetoothGatt.STATE_CONNECTED) {
                 if (connectedDevice != null && connectedDevice?.address != deviceAddress) {
-                    Log.w(TAG, "UnveilBLE: Another device is already connected. Rejecting/closing new connection.")
                     gattServer?.cancelConnection(device)
                     return
                 }
-
                 connectedDevice = device
                 _connectedDeviceName.value = deviceName
                 _bleState.value = BleConnectionState.Connected(deviceName, deviceAddress)
-                Log.d(TAG, "UnveilBLE: Connected to Doctor: $deviceName ($deviceAddress)")
             } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
                 if (connectedDevice?.address == deviceAddress || connectedDevice == null) {
                     connectedDevice = null
                     activeSessionId = null
                     _connectedDeviceName.value = null
-                    _bleState.value = if (_isAdvertising.value) BleConnectionState.Advertising else BleConnectionState.Disconnected("Disconnected by remote device or timeout.")
-                    Log.d(TAG, "UnveilBLE: Disconnected from Doctor: $deviceName ($deviceAddress)")
+                    chunkReassembler.clear()
+                    pendingNotifyAck?.cancel()
+                    _bleState.value = if (_isAdvertising.value) {
+                        BleConnectionState.Advertising
+                    } else {
+                        BleConnectionState.Disconnected("Clinic link closed.")
+                    }
                 }
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            super.onMtuChanged(device, mtu)
-            Log.d(TAG, "UnveilBLE: MTU changed for device ${device.address}: $mtu bytes")
+            negotiatedMtu = mtu.coerceIn(64, 517)
+            Log.d(TAG, "UNV2 negotiated MTU: $negotiatedMtu")
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            pendingNotifyAck?.complete(status)
         }
 
         override fun onCharacteristicReadRequest(
@@ -136,18 +190,12 @@ class UnveilBleRepository(private val context: Context) {
             offset: Int,
             characteristic: BluetoothGattCharacteristic
         ) {
-            super.onCharacteristicReadRequest(device, requestId, offset, characteristic)
-            Log.d(TAG, "UnveilBLE: Read request for characteristic: ${characteristic.uuid}")
-
             if (characteristic.uuid == UnveilBleProtocol.CONTROL_CHARACTERISTIC_UUID) {
-                val responseBytes = "${UnveilBleProtocol.PROTOCOL_VERSION}:READY".toByteArray(Charsets.UTF_8)
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, responseBytes)
-            } else if (characteristic.uuid == UnveilBleProtocol.DATA_CHARACTERISTIC_UUID) {
-                _bleState.value = BleConnectionState.ConsentPending
-                val responseBytes = "CONSENT_PENDING_NO_PHI".toByteArray(Charsets.UTF_8)
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, responseBytes)
+                val payload = "UNV2:PATIENT_PUSH_ONLY".toByteArray(Charsets.UTF_8)
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, payload)
             } else {
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                // Zero PHI can ever be read from DATA characteristic by pull
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
             }
         }
 
@@ -160,92 +208,12 @@ class UnveilBleRepository(private val context: Context) {
             offset: Int,
             value: ByteArray?
         ) {
-            super.onCharacteristicWriteRequest(device, requestId, characteristic, preparedWrite, responseNeeded, offset, value)
-            Log.d(TAG, "UnveilBLE: Write request received on: ${characteristic.uuid}")
-
-            val payloadStr = value?.toString(Charsets.UTF_8) ?: ""
-
-            if (characteristic.uuid == UnveilBleProtocol.CONTROL_CHARACTERISTIC_UUID) {
-                _bleState.value = BleConnectionState.ConnectionRequested
-                Log.d(TAG, "UnveilBLE: Control write received: $payloadStr")
-
-                _bleState.value = BleConnectionState.Authenticating
-                val sessionId = activeSessionId ?: "SESSION-${UUID.randomUUID().toString().take(8).uppercase()}"
-                activeSessionId = sessionId
-
-                _bleState.value = BleConnectionState.SecureSessionEstablished(sessionId, device.name ?: "Verified Doctor")
-                parseIncomingRequest(payloadStr, device.name ?: "Verified Doctor")
-
-                if (responseNeeded) {
-                    val ackPayload = "${UnveilBleProtocol.OP_ACK}:$sessionId".toByteArray(Charsets.UTF_8)
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, ackPayload)
-                }
-            } else if (characteristic.uuid == UnveilBleProtocol.DATA_CHARACTERISTIC_UUID) {
-                _bleState.value = BleConnectionState.Transferring
-                Log.d(TAG, "UnveilBLE: Data write received (${value?.size ?: 0} bytes): $payloadStr")
-                parseIncomingRequest(payloadStr, device.name ?: "Verified Doctor")
-
-                if (responseNeeded) {
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, "ACK_DATA".toByteArray(Charsets.UTF_8))
-                }
-            } else {
-                if (responseNeeded) {
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
-                }
+            if (responseNeeded) {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             }
-        }
-
-        private fun parseIncomingRequest(payloadStr: String, doctorName: String) {
-            if (payloadStr.isBlank()) return
-            try {
-                val cleanStr = if (payloadStr.startsWith("UNVEIL_CONSENT_REQUEST:")) {
-                    payloadStr.removePrefix("UNVEIL_CONSENT_REQUEST:")
-                } else {
-                    payloadStr
-                }
-                val json = JSONObject(cleanStr)
-                val reqId = json.optString("requestId", "REQ-${System.currentTimeMillis()}")
-                val sessId = json.optString("sessionId", activeSessionId ?: "SESSION-DEFAULT")
-                val jsonArray = json.optJSONArray("requestedCategories")
-                val categories = mutableListOf<String>()
-                if (jsonArray != null) {
-                    for (i in 0 until jsonArray.length()) {
-                        categories.add(jsonArray.optString(i))
-                    }
-                } else {
-                    categories.add("HEALTH_ISSUES")
-                    categories.add("HEALTH_RECORDS")
-                    categories.add("PROFILE")
-                }
-                val timestamp = json.optLong("timestamp", System.currentTimeMillis())
-                val protocolVersion = json.optString("protocolVersion", UnveilBleProtocol.PROTOCOL_VERSION)
-                val doctorIdentity = json.optString("doctorIdentity", doctorName)
-
-                val req = DoctorDataRequest(
-                    requestId = reqId,
-                    sessionId = sessId,
-                    requestedCategories = categories,
-                    timestamp = timestamp,
-                    protocolVersion = protocolVersion,
-                    doctorIdentity = doctorIdentity
-                )
-                _incomingRequest.value = req
-                _bleState.value = BleConnectionState.ConsentPending
-                Log.d(TAG, "UnveilBLE: Successfully parsed doctor request: $req")
-            } catch (e: Exception) {
-                Log.w(TAG, "UnveilBLE: Could not parse payload as JSON request, checking keywords: $payloadStr", e)
-                if (payloadStr.contains("REQUEST", ignoreCase = true) || payloadStr.contains("HEALTH", ignoreCase = true) || payloadStr.contains("CONDITIONS", ignoreCase = true) || payloadStr.isNotEmpty()) {
-                    val req = DoctorDataRequest(
-                        requestId = "REQ-${System.currentTimeMillis()}",
-                        sessionId = activeSessionId ?: "SESSION-DEFAULT",
-                        requestedCategories = listOf("HEALTH_ISSUES", "HEALTH_RECORDS", "PROFILE", "JOURNAL_ENTRIES"),
-                        timestamp = System.currentTimeMillis(),
-                        protocolVersion = UnveilBleProtocol.PROTOCOL_VERSION,
-                        doctorIdentity = doctorName
-                    )
-                    _incomingRequest.value = req
-                    _bleState.value = BleConnectionState.ConsentPending
-                }
+            val bytes = value ?: return
+            ioScope.launch {
+                handleIncomingDoctorFrame(bytes)
             }
         }
 
@@ -258,237 +226,409 @@ class UnveilBleRepository(private val context: Context) {
             offset: Int,
             value: ByteArray?
         ) {
-            super.onDescriptorWriteRequest(device, requestId, descriptor, preparedWrite, responseNeeded, offset, value)
             if (descriptor.uuid == UnveilBleProtocol.CCCD_UUID) {
-                Log.d(TAG, "UnveilBLE: CCCD descriptor write request received (Notifications enabled)")
+                @Suppress("DEPRECATION")
                 descriptor.value = value
                 if (responseNeeded) {
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
                 }
+            } else if (responseNeeded) {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+            }
+        }
+    }
+
+    private suspend fun handleIncomingDoctorFrame(rawBytes: ByteArray) {
+        runCatching {
+            val frame = BinaryChunkCodec.decodeFrame(rawBytes)
+            val (_, reassembled) = chunkReassembler.onFrame(frame)
+            if (reassembled == null) return
+
+            when (reassembled.opcode) {
+                UnveilProtocolV2.OP_SESSION_READY -> {
+                    val ready = jsonCodec.decodeFromString<SessionReadyV2>(
+                        reassembled.payload.toString(Charsets.UTF_8)
+                    )
+                    if (ready.trustMatchVerified) {
+                        _activeTrustMatchCode.value = ready.trustMatchCode
+                        _bleState.value = BleConnectionState.SecureSessionEstablished(
+                            sessionId = ready.sessionId,
+                            doctorIdentity = "${ready.doctorDisplayName} · ${ready.clinicName}"
+                        )
+                    } else {
+                        _bleState.value = BleConnectionState.Error("Trust Match Code mismatch with Clinic QR.")
+                    }
+                }
+                UnveilProtocolV2.OP_WINDOW_ACK -> {
+                    val ack = jsonCodec.decodeFromString<WindowAckV2>(
+                        reassembled.payload.toString(Charsets.UTF_8)
+                    )
+                    if (ack.complete) {
+                        _transferProgressPct.value = 100f
+                        _statusDetail.value = "All ${ack.totalChunks} encrypted UNV2 frames verified by clinic."
+                    } else if (ack.missingSeqs.isNotEmpty()) {
+                        retransmitMissingChunks(ack.missingSeqs)
+                    }
+                }
+                UnveilProtocolV2.OP_DOCTOR_CARE_PLAN_PUSH -> {
+                    val material = sessionMaterial
+                        ?: throw SecurityException("Received Doctor care plan without active ECDH session key")
+                    val sessionId = activeSessionId
+                        ?: throw SecurityException("Missing active sessionId for care plan")
+                    val (counter, compressed) = UnveilCryptoV2.decryptEnvelope(
+                        aesKey = material.asSecretKey(),
+                        directionPrefix = UnveilCryptoV2.DIRECTION_DOCTOR_TO_PATIENT,
+                        lastAcceptedCounter = lastAcceptedRxCounter,
+                        sessionId = sessionId,
+                        opcode = UnveilProtocolV2.OP_DOCTOR_CARE_PLAN_PUSH,
+                        envelope = reassembled.payload
+                    )
+                    lastAcceptedRxCounter = counter
+                    val plainBytes = if ((reassembled.flags and UnveilProtocolV2.FLAG_COMPRESSED_GZIP) != 0) {
+                        UnveilCryptoV2.gzipDecompress(compressed)
+                    } else {
+                        compressed
+                    }
+                    val plan = jsonCodec.decodeFromString<DoctorTakeHomePlanV2>(
+                        plainBytes.toString(Charsets.UTF_8)
+                    )
+                    _receivedTakeHomePlan.value = plan
+                    _statusDetail.value = "Received two-way take-home care plan from ${plan.doctorDisplayName}."
+                }
+                UnveilProtocolV2.OP_EPHEMERAL_WIPED -> {
+                    val receipt = jsonCodec.decodeFromString<WipeReceiptV2>(
+                        reassembled.payload.toString(Charsets.UTF_8)
+                    )
+                    _receivedWipeReceipt.value = receipt
+                    _statusDetail.value = "Clinic wiped dossier (${receipt.triggerReason}). Proof ${receipt.proofDigestHex.take(12)}..."
+                    runCatching {
+                        val db = UnveilDatabase.getInstance(context)
+                        ConsentBlackBoxRepository(db.consentBlackBoxDao()).appendEvent(
+                            sessionId = receipt.sessionId,
+                            doctorIdentifier = _connectedDeviceName.value ?: "CLINIC_RECEIVER",
+                            maskingLevel = 0,
+                            recordCount = 0,
+                            trustMatchCode = _activeTrustMatchCode.value ?: "0000",
+                            eventType = ConsentBlackBoxLedger.EVENT_WIPE_RECEIPT_VERIFIED
+                        )
+                    }
+                }
+                else -> {
+                    Log.w(TAG, "Ignoring unsupported Doctor opcode: ${reassembled.opcode}")
+                }
+            }
+        }.onFailure { err ->
+            Log.e(TAG, "UNV2 incoming frame error", err)
+            _statusDetail.value = "Frame verification error: ${err.message}"
+        }
+    }
+
+    /**
+     * Executes Patient-Owned Push:
+     * 1. ECDH key agreement against ClinicQrPayloadV2.doctorEphemeralPubKeyBase64
+     * 2. Symmetric 4-digit Trust Match Code derivation + session AES-256-GCM key
+     * 3. Immutable ConsentBlackBox ledger append BEFORE leaving device
+     * 4. GZIP + AES-256-GCM ("PTOD") + 20B UNV2 binary chunk streaming over GATT notify
+     */
+    suspend fun pushMaskedBriefingV2(
+        clinicQr: ClinicQrPayloadV2?,
+        briefing: MaskedBriefingV2
+    ): Result<PushOutcome> {
+        return runCatching {
+            activeSessionId = briefing.sessionId
+            txCounter = 1L
+            lastAcceptedRxCounter = -1L
+
+            val kp = UnveilCryptoV2.generateEphemeralKeyPair()
+            ephemeralKeyPair = kp
+
+            val derivedMaterial: UnveilCryptoV2.DerivedSessionMaterial
+            val trustCode: String
+            val doctorIdentifier: String
+
+            if (clinicQr != null) {
+                val docPub = UnveilCryptoV2.decodePublicKeyBase64(clinicQr.doctorEphemeralPubKeyBase64)
+                derivedMaterial = UnveilCryptoV2.deriveSessionMaterial(
+                    localPrivateKey = kp.private,
+                    peerPublicKey = docPub,
+                    doctorPublicKeyBytes = docPub.encoded,
+                    patientPublicKeyBytes = kp.public.encoded,
+                    sessionNonceHex = clinicQr.sessionNonceHex
+                )
+                trustCode = derivedMaterial.trustMatchCode
+                doctorIdentifier = "${clinicQr.doctorId}|${clinicQr.clinicName}"
             } else {
-                if (responseNeeded) {
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                // Local standalone cryptographic envelope build when Clinic QR hasn't been scanned yet
+                val scratchPair = UnveilCryptoV2.generateEphemeralKeyPair()
+                val nonce = UnveilCryptoV2.generateSessionNonceHex(16)
+                derivedMaterial = UnveilCryptoV2.deriveSessionMaterial(
+                    localPrivateKey = kp.private,
+                    peerPublicKey = scratchPair.public,
+                    doctorPublicKeyBytes = scratchPair.public.encoded,
+                    patientPublicKeyBytes = kp.public.encoded,
+                    sessionNonceHex = nonce
+                )
+                trustCode = derivedMaterial.trustMatchCode
+                doctorIdentifier = "UNPAIRED_LOCAL_SEAL"
+            }
+
+            sessionMaterial?.zeroize()
+            sessionMaterial = derivedMaterial
+            _activeTrustMatchCode.value = trustCode
+
+            val boundBriefing = briefing.copy(trustMatchCode = trustCode)
+            val briefJsonBytes = jsonCodec.encodeToString(boundBriefing).toByteArray(Charsets.UTF_8)
+            val compressed = UnveilCryptoV2.gzipCompress(briefJsonBytes)
+            val encryptedEnvelope = UnveilCryptoV2.encryptEnvelope(
+                aesKey = derivedMaterial.asSecretKey(),
+                directionPrefix = UnveilCryptoV2.DIRECTION_PATIENT_TO_DOCTOR,
+                counter = txCounter++,
+                sessionId = boundBriefing.sessionId,
+                opcode = UnveilProtocolV2.OP_PATIENT_BRIEF_PUSH,
+                plaintext = compressed
+            )
+
+            val maxChunkPayload = (negotiatedMtu - 28).coerceIn(160, 420)
+            val binaryFrames = BinaryChunkCodec.encodeMessage(
+                opcode = UnveilProtocolV2.OP_PATIENT_BRIEF_PUSH,
+                messageId = messageIdSeq.getAndIncrement(),
+                payload = encryptedEnvelope,
+                baseFlags = UnveilProtocolV2.FLAG_COMPRESSED_GZIP or UnveilProtocolV2.FLAG_ENCRYPTED_GCM,
+                maxChunkPayloadBytes = maxChunkPayload
+            )
+
+            lastSentFrames.clear()
+            lastSentFrames.addAll(binaryFrames)
+
+            val db = UnveilDatabase.getInstance(context)
+            ConsentBlackBoxRepository(db.consentBlackBoxDao()).appendEvent(
+                sessionId = boundBriefing.sessionId,
+                doctorIdentifier = doctorIdentifier,
+                maskingLevel = boundBriefing.maskingLevel.level,
+                recordCount = boundBriefing.sourceRecordIds.size,
+                trustMatchCode = trustCode,
+                eventType = ConsentBlackBoxLedger.EVENT_BRIEF_PUSHED
+            )
+
+            val device = connectedDevice
+            if (device != null && gattServer != null && clinicQr != null) {
+                _bleState.value = BleConnectionState.Transferring
+                _transferProgressPct.value = 0f
+
+                val helloPayload = jsonCodec.encodeToString(
+                    PatientEcdhHandshakeV2(
+                        sessionId = boundBriefing.sessionId,
+                        sessionNonceHex = clinicQr.sessionNonceHex,
+                        patientEphemeralPubKeyBase64 = UnveilCryptoV2.encodePublicKeyBase64(kp.public),
+                        trustMatchCodePreview = trustCode,
+                        maskingLevel = boundBriefing.maskingLevel
+                    )
+                ).toByteArray(Charsets.UTF_8)
+
+                val helloFrames = BinaryChunkCodec.encodeMessage(
+                    opcode = UnveilProtocolV2.OP_CLIENT_HELLO,
+                    messageId = messageIdSeq.getAndIncrement(),
+                    payload = helloPayload,
+                    baseFlags = 0,
+                    maxChunkPayloadBytes = maxChunkPayload
+                )
+
+                for (frame in helloFrames) {
+                    sendNotify(device, UnveilBleProtocol.CONTROL_CHARACTERISTIC_UUID, frame)
                 }
+
+                binaryFrames.forEachIndexed { idx, frame ->
+                    sendNotify(device, UnveilBleProtocol.DATA_CHARACTERISTIC_UUID, frame)
+                    _transferProgressPct.value = ((idx + 1).toFloat() / binaryFrames.size.toFloat()) * 100f
+                }
+
+                _bleState.value = BleConnectionState.SecureSessionEstablished(
+                    sessionId = boundBriefing.sessionId,
+                    doctorIdentity = clinicQr.doctorDisplayName
+                )
+                _statusDetail.value = "Pushed ${binaryFrames.size} encrypted UNV2 frames over BLE V2 (Trust #$trustCode)."
+                PushOutcome(
+                    transmittedOverBle = true,
+                    frameCount = binaryFrames.size,
+                    encryptedBytes = encryptedEnvelope.size,
+                    trustMatchCode = trustCode
+                )
+            } else {
+                _transferProgressPct.value = 100f
+                _statusDetail.value = "Sealed ${binaryFrames.size} UNV2 frames locally (${encryptedEnvelope.size} B) & logged to Black-Box. Connect Doctor BLE link to stream."
+                PushOutcome(
+                    transmittedOverBle = false,
+                    frameCount = binaryFrames.size,
+                    encryptedBytes = encryptedEnvelope.size,
+                    trustMatchCode = trustCode
+                )
             }
         }
     }
 
-    fun sendDataResponse(chunks: List<TransferChunkDto>) {
-        _bleState.value = BleConnectionState.Transferring
-        Log.d(TAG, "UnveilBLE: Transmitting ${chunks.size} chunks to connected device...")
-        connectedDevice?.let { device ->
-            val service = gattServer?.getService(UnveilBleProtocol.SERVICE_UUID)
-            val dataChar = service?.getCharacteristic(UnveilBleProtocol.DATA_CHARACTERISTIC_UUID)
-            if (dataChar != null && chunks.isNotEmpty()) {
-                val firstChunkJson = JSONObject().apply {
-                    put("transferId", chunks.first().transferId)
-                    put("sessionId", chunks.first().sessionId)
-                    put("totalChunks", chunks.first().totalChunks)
-                    put("chunkIndex", chunks.first().chunkIndex)
-                    put("checksum", chunks.first().checksum)
-                    put("payloadLength", chunks.first().payloadLength)
-                    put("encryptedPayloadBase64", chunks.first().encryptedPayloadBase64)
-                }.toString()
-                dataChar.value = firstChunkJson.toByteArray(Charsets.UTF_8)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gattServer?.notifyCharacteristicChanged(device, dataChar, false, dataChar.value)
-                } else {
-                    @Suppress("DEPRECATION")
-                    gattServer?.notifyCharacteristicChanged(device, dataChar, false)
-                }
-            }
+    private suspend fun retransmitMissingChunks(missingSeqs: List<Int>) {
+        val device = connectedDevice ?: return
+        for (seq in missingSeqs) {
+            val frame = lastSentFrames.getOrNull(seq) ?: continue
+            sendNotify(device, UnveilBleProtocol.DATA_CHARACTERISTIC_UUID, frame)
         }
-        _bleState.value = BleConnectionState.SecureSessionEstablished(activeSessionId ?: "SESSION-ACTIVE", connectedDevice?.name ?: "Verified Doctor")
-        _incomingRequest.value = null
     }
 
-    fun rejectRequest() {
-        _incomingRequest.value = null
-        _bleState.value = BleConnectionState.SecureSessionEstablished(activeSessionId ?: "SESSION-ACTIVE", connectedDevice?.name ?: "Verified Doctor")
+    private suspend fun sendNotify(device: BluetoothDevice, charUuid: java.util.UUID, frame: ByteArray) {
+        notifyMutex.withLock {
+            val service = gattServer?.getService(UnveilBleProtocol.SERVICE_UUID) ?: return
+            val char = service.getCharacteristic(charUuid) ?: return
+            val deferred = CompletableDeferred<Int>()
+            pendingNotifyAck = deferred
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gattServer?.notifyCharacteristicChanged(device, char, false, frame)
+            } else {
+                @Suppress("DEPRECATION")
+                char.value = frame
+                @Suppress("DEPRECATION")
+                gattServer?.notifyCharacteristicChanged(device, char, false)
+            }
+            withTimeoutOrNull(1500L) { deferred.await() }
+            pendingNotifyAck = null
+        }
     }
+
+    data class PushOutcome(
+        val transmittedOverBle: Boolean,
+        val frameCount: Int,
+        val encryptedBytes: Int,
+        val trustMatchCode: String
+    )
 
     fun checkBluetoothState(): Boolean {
         _bleState.value = BleConnectionState.CheckingPermissions
-        Log.d(TAG, "UnveilBLE: Step 1/3 - Checking permissions...")
-
         val hasAdvertisePermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        } else true
         val hasConnectPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        } else true
 
-        Log.d(TAG, "UnveilBLE: Permissions - ADVERTISE: $hasAdvertisePermission, CONNECT: $hasConnectPermission")
         if (!hasAdvertisePermission || !hasConnectPermission) {
             _bleState.value = BleConnectionState.PermissionRequired
-            Log.e(TAG, "UnveilBLE: Permission check failed.")
             return false
         }
 
         _bleState.value = BleConnectionState.CheckingHardware
-        Log.d(TAG, "UnveilBLE: Step 2/3 - Checking Bluetooth hardware & peripheral capability...")
-
-        if (bluetoothManager == null) {
+        if (bluetoothManager == null || bluetoothAdapter == null) {
             _bleState.value = BleConnectionState.BluetoothNotSupported
-            Log.e(TAG, "UnveilBLE: BluetoothManager is null.")
             return false
         }
-
-        if (bluetoothAdapter == null) {
-            _bleState.value = BleConnectionState.BluetoothNotSupported
-            Log.e(TAG, "UnveilBLE: BluetoothAdapter is null.")
-            return false
-        }
-
         if (!bluetoothAdapter.isEnabled) {
             _bleState.value = BleConnectionState.BluetoothDisabled
-            Log.w(TAG, "UnveilBLE: Bluetooth is disabled.")
             return false
         }
-
-        val multipleAdvSupported = bluetoothAdapter.isMultipleAdvertisementSupported
-        Log.d(TAG, "UnveilBLE: Multiple advertisement supported: $multipleAdvSupported")
-        if (!multipleAdvSupported) {
+        if (!bluetoothAdapter.isMultipleAdvertisementSupported || bluetoothLeAdvertiser == null) {
             _bleState.value = BleConnectionState.BleAdvertisingUnsupported
-            Log.e(TAG, "UnveilBLE: BLE advertising unsupported on this hardware.")
             return false
         }
-
-        if (bluetoothLeAdvertiser == null) {
-            _bleState.value = BleConnectionState.BleAdvertisingUnsupported
-            Log.e(TAG, "UnveilBLE: BluetoothLeAdvertiser is null.")
-            return false
-        }
-
-        _bleState.value = BleConnectionState.HardwareSupported
-        Log.d(TAG, "UnveilBLE: Hardware check passed successfully.")
+        _bleState.value = BleConnectionState.Ready
         return true
     }
 
     fun startAdvertising() {
-        if (_isAdvertising.value) {
-            Log.d(TAG, "UnveilBLE: Advertising already running. Ignoring duplicate start request.")
-            return
-        }
-
-        if (!checkBluetoothState()) {
-            return
-        }
+        if (_isAdvertising.value) return
+        if (!checkBluetoothState()) return
 
         _bleState.value = BleConnectionState.Starting
-        Log.d(TAG, "UnveilBLE: Step 3/3 - Opening GATT server and registering Unveil service...")
-
-        setupGattServerAndService()
-    }
-
-    private fun setupGattServerAndService() {
-        if (gattServer != null) {
-            Log.d(TAG, "UnveilBLE: GATT Server already open. Executing minimal advertising start.")
-            executeStartAdvertising()
-            return
-        }
-
         try {
-            val server = bluetoothManager?.openGattServer(context, gattServerCallback)
-            if (server != null) {
-                val service = BluetoothGattService(
-                    UnveilBleProtocol.SERVICE_UUID,
-                    BluetoothGattService.SERVICE_TYPE_PRIMARY
-                )
-
-                val controlCharacteristic = BluetoothGattCharacteristic(
-                    UnveilBleProtocol.CONTROL_CHARACTERISTIC_UUID,
-                    BluetoothGattCharacteristic.PROPERTY_READ or
-                            BluetoothGattCharacteristic.PROPERTY_WRITE or
-                            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
-                    BluetoothGattCharacteristic.PERMISSION_READ or
-                            BluetoothGattCharacteristic.PERMISSION_WRITE
-                )
-
-                val cccdDescriptor = BluetoothGattDescriptor(
-                    UnveilBleProtocol.CCCD_UUID,
-                    BluetoothGattDescriptor.PERMISSION_READ or
-                            BluetoothGattDescriptor.PERMISSION_WRITE
-                )
-                controlCharacteristic.addDescriptor(cccdDescriptor)
-
-                val dataCharacteristic = BluetoothGattCharacteristic(
-                    UnveilBleProtocol.DATA_CHARACTERISTIC_UUID,
-                    BluetoothGattCharacteristic.PROPERTY_READ or
-                            BluetoothGattCharacteristic.PROPERTY_WRITE,
-                    BluetoothGattCharacteristic.PERMISSION_READ or
-                            BluetoothGattCharacteristic.PERMISSION_WRITE
-                )
-
-                service.addCharacteristic(controlCharacteristic)
-                service.addCharacteristic(dataCharacteristic)
-
-                val added = server.addService(service)
-                gattServer = server
-                Log.d(TAG, "UnveilBLE: GATT server opened. addService result=$added for UUID: ${UnveilBleProtocol.SERVICE_UUID}")
-
-                if (!added) {
-                    _bleState.value = BleConnectionState.HardwareCheckFailed
-                    Log.e(TAG, "UnveilBLE: server.addService returned false.")
-                }
-            } else {
+            val server = gattServer ?: bluetoothManager?.openGattServer(context, gattServerCallback)
+            if (server == null) {
                 _bleState.value = BleConnectionState.HardwareCheckFailed
-                Log.e(TAG, "UnveilBLE: openGattServer returned null.")
+                return
+            }
+            gattServer = server
+            server.clearServices()
+
+            val service = BluetoothGattService(
+                UnveilBleProtocol.SERVICE_UUID,
+                BluetoothGattService.SERVICE_TYPE_PRIMARY
+            )
+
+            val controlChar = BluetoothGattCharacteristic(
+                UnveilBleProtocol.CONTROL_CHARACTERISTIC_UUID,
+                BluetoothGattCharacteristic.PROPERTY_READ or
+                    BluetoothGattCharacteristic.PROPERTY_WRITE or
+                    BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+                BluetoothGattCharacteristic.PERMISSION_READ or
+                    BluetoothGattCharacteristic.PERMISSION_WRITE
+            )
+            controlChar.addDescriptor(
+                BluetoothGattDescriptor(
+                    UnveilBleProtocol.CCCD_UUID,
+                    BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE
+                )
+            )
+
+            val dataChar = BluetoothGattCharacteristic(
+                UnveilBleProtocol.DATA_CHARACTERISTIC_UUID,
+                BluetoothGattCharacteristic.PROPERTY_READ or
+                    BluetoothGattCharacteristic.PROPERTY_WRITE or
+                    BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or
+                    BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+                BluetoothGattCharacteristic.PERMISSION_READ or
+                    BluetoothGattCharacteristic.PERMISSION_WRITE
+            )
+            dataChar.addDescriptor(
+                BluetoothGattDescriptor(
+                    UnveilBleProtocol.CCCD_UUID,
+                    BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE
+                )
+            )
+
+            service.addCharacteristic(controlChar)
+            service.addCharacteristic(dataChar)
+
+            if (!server.addService(service)) {
+                _bleState.value = BleConnectionState.HardwareCheckFailed
             }
         } catch (e: Exception) {
-            _bleState.value = BleConnectionState.Error(e.localizedMessage ?: "GATT server setup exception")
-            Log.e(TAG, "UnveilBLE: Exception setting up GATT server", e)
+            _bleState.value = BleConnectionState.Error(e.localizedMessage ?: "GATT setup failed")
         }
     }
 
     private fun executeStartAdvertising() {
-        if (bluetoothLeAdvertiser == null) {
+        val advertiser = bluetoothLeAdvertiser ?: run {
             _bleState.value = BleConnectionState.BleAdvertisingUnsupported
-            Log.e(TAG, "UnveilBLE: executeStartAdvertising failed: bluetoothLeAdvertiser is null.")
             return
         }
-
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setConnectable(true)
             .setTimeout(0)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .build()
 
-        // Minimal advertising payload: exclude device name, only include shared service UUID
         val advertiseData = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .addServiceUuid(ParcelUuid(UnveilBleProtocol.SERVICE_UUID))
             .build()
 
-        Log.d(TAG, "UnveilBLE: Minimal advertising payload config: includeDeviceName=false, serviceUuid=${UnveilBleProtocol.SERVICE_UUID}")
-
-        try {
-            Log.d(TAG, "UnveilBLE: Calling bluetoothLeAdvertiser.startAdvertising()...")
-            bluetoothLeAdvertiser.startAdvertising(settings, advertiseData, advertiseCallback)
-        } catch (e: Exception) {
-            _bleState.value = BleConnectionState.Error(e.localizedMessage ?: "Exception starting advertising")
-            Log.e(TAG, "UnveilBLE: Exception calling startAdvertising", e)
+        runCatching {
+            advertiser.startAdvertising(settings, advertiseData, advertiseCallback)
+        }.onFailure { err ->
+            _bleState.value = BleConnectionState.Error(err.localizedMessage ?: "Advertising error")
         }
     }
 
     fun stopAdvertising() {
         _bleState.value = BleConnectionState.Stopping
-        Log.d(TAG, "UnveilBLE: Stopping advertising request received...")
         try {
-            if (bluetoothLeAdvertiser != null && _isAdvertising.value) {
-                bluetoothLeAdvertiser.stopAdvertising(advertiseCallback)
-                Log.d(TAG, "UnveilBLE: bluetoothLeAdvertiser.stopAdvertising called.")
+            if (_isAdvertising.value) {
+                bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "UnveilBLE: Error stopping advertising", e)
+        } catch (_: Exception) {
         } finally {
             _isAdvertising.value = false
-            if (_bleState.value !is BleConnectionState.Connected && _bleState.value !is BleConnectionState.SecureSessionEstablished) {
+            if (_bleState.value !is BleConnectionState.Connected &&
+                _bleState.value !is BleConnectionState.SecureSessionEstablished
+            ) {
                 _bleState.value = BleConnectionState.Idle
             }
         }
@@ -497,35 +637,33 @@ class UnveilBleRepository(private val context: Context) {
     fun disconnect() {
         _bleState.value = BleConnectionState.Disconnecting
         currentConnectionId++
-        Log.d(TAG, "UnveilBLE: Disconnecting current session...")
         try {
-            connectedDevice?.let { device ->
-                gattServer?.cancelConnection(device)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "UnveilBLE: Error disconnecting device", e)
+            connectedDevice?.let { gattServer?.cancelConnection(it) }
+        } catch (_: Exception) {
         } finally {
             connectedDevice = null
             activeSessionId = null
             _connectedDeviceName.value = null
+            sessionMaterial?.zeroize()
+            sessionMaterial = null
+            chunkReassembler.clear()
             stopAdvertising()
-            _bleState.value = BleConnectionState.Disconnected("Disconnected by patient request.")
+            _bleState.value = BleConnectionState.Disconnected("Disconnected by patient")
         }
     }
 
     fun close() {
         stopAdvertising()
+        sessionMaterial?.zeroize()
+        sessionMaterial = null
         currentConnectionId++
-        try {
+        runCatching {
             gattServer?.close()
             gattServer = null
-            Log.d(TAG, "UnveilBLE: GATT Server closed and resources released.")
-        } catch (e: Exception) {
-            Log.e(TAG, "UnveilBLE: Error closing GATT server", e)
         }
     }
 
     companion object {
-        private const val TAG = "UnveilBleRepository"
+        private const val TAG = "UnveilBleV2"
     }
 }

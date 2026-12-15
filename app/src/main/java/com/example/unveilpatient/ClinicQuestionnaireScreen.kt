@@ -22,12 +22,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.sanctuaryFilterChipColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 
-private val ClinicNavy = Color(0xFF061535)
-private val ClinicCyan = Color(0xFF19C8E8)
-private val ClinicGreen = Color(0xFF50E6B0)
-private val ClinicLight = Color(0xFFB8C9DD)
-private val ClinicCard = Color(0xFF102647)
+private val ClinicNavy = SanctuaryColors.WarmCupCream
+private val ClinicCyan = SanctuaryColors.SirenForestGreen
+private val ClinicGreen = SanctuaryColors.MatchaSage
+private val ClinicLight = SanctuaryColors.MochaMuted
+private val ClinicCard = SanctuaryColors.OatMilkWhite
+private val ClinicInk = SanctuaryColors.EspressoInk
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,13 +101,15 @@ fun ClinicQuestionnaireScreen(
     Column(
         modifier = Modifier.fillMaxSize()
             .background(ClinicNavy)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = ClinicInk)
         }
-        Text("Clinic Questionnaire", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("Clinic Questionnaire", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = ClinicInk)
         Text("A short set of questions to complete while you wait. Required fields are marked *.", color = ClinicLight, fontSize = 14.sp)
         Spacer(Modifier.height(24.dp))
 
@@ -122,9 +128,9 @@ fun ClinicQuestionnaireScreen(
         MultiChoice("Which body system is affected? *", listOf("Nervous system", "Respiratory", "Digestive", "Musculoskeletal", "Skin", "Urinary", "Reproductive", "Other"), systems, ClinicCyan, "Select all that apply")
         MultiChoice("What type of discomfort do you experience?", listOf("Sharp pain", "Numbness", "Swelling", "Irritation", "Body ache", "Burning sensation", "Stinging pain", "Throbbing pain", "Cramping", "Tingling", "Dull pain", "Other"), painTypes, ClinicGreen, "Select all that apply")
         ChoiceGroup("Since when have you experienced this?", listOf("Today", "1–3 days", "4–7 days", "1–2 weeks", "2–4 weeks", "1–3 months", "3–6 months", "More than 6 months", "Recurrent", "Not sure"), duration) { duration = it }
-        Text("How severe is the discomfort?", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("How severe is the discomfort?", color = ClinicInk, fontWeight = FontWeight.SemiBold)
         Text("${severity.toInt()} / 10", color = ClinicCyan, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = ClinicCyan, activeTrackColor = ClinicCyan))
+        Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = ClinicCyan, activeTrackColor = ClinicCyan, inactiveTrackColor = SanctuaryColors.ParchmentBorder))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("0 · No discomfort", color = ClinicLight, fontSize = 11.sp)
             Text("10 · Worst possible", color = ClinicLight, fontSize = 11.sp)
@@ -139,17 +145,17 @@ fun ClinicQuestionnaireScreen(
                     if (selected) { selectedParts.remove(part); selectedLocations.remove(part) }
                     else { selectedParts.add(part); locationNotSure = false }
                 },
-                color = if (selected) ClinicCyan.copy(alpha = .15f) else ClinicCard,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (selected) ClinicCyan else ClinicLight.copy(alpha = .2f))
+                color = if (selected) SanctuaryColors.MintWash else ClinicCard,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, if (selected) ClinicCyan else SanctuaryColors.ParchmentBorder)
             ) {
-                Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(part, color = Color.White, modifier = Modifier.weight(1f))
-                    Text(if (selected) "Selected" else "Tap to select", color = if (selected) ClinicCyan else ClinicLight, fontSize = 11.sp)
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(part, color = ClinicInk, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                    Text(if (selected) "Selected" else "Tap to select", color = if (selected) ClinicCyan else ClinicLight, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
             if (selected) {
-                Text("Specific location in $part", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                Text("Specific location in $part", color = ClinicInk, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     locations.forEach { location ->
                         val checked = selectedLocations[part]?.contains(location) == true
@@ -161,14 +167,14 @@ fun ClinicQuestionnaireScreen(
                                 selectedLocations[part] = updated
                             },
                             label = { Text(location) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ClinicGreen, selectedLabelColor = ClinicNavy, labelColor = ClinicLight)
+                            colors = sanctuaryFilterChipColors(ClinicGreen)
                         )
                     }
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = locationNotSure, onCheckedChange = { locationNotSure = it; if (it) { selectedParts.clear(); selectedLocations.clear() } }, colors = CheckboxDefaults.colors(checkedColor = ClinicCyan, checkmarkColor = ClinicNavy))
+            Checkbox(checked = locationNotSure, onCheckedChange = { locationNotSure = it; if (it) { selectedParts.clear(); selectedLocations.clear() } }, colors = CheckboxDefaults.colors(checkedColor = ClinicCyan, checkmarkColor = Color.White))
             Text("I'm not sure where exactly", color = ClinicLight, fontSize = 13.sp)
         }
         if ("Other" in selectedParts) FormField("Describe the location", customLocation, { customLocation = it }, "Specify the location")
@@ -265,11 +271,16 @@ fun ClinicQuestionnaireScreen(
                 )
             },
             enabled = formValid,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = ClinicCyan, contentColor = ClinicNavy, disabledContainerColor = Color.Gray)
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ClinicCyan,
+                contentColor = Color.White,
+                disabledContainerColor = SanctuaryColors.ParchmentBorder,
+                disabledContentColor = SanctuaryColors.MochaMuted
+            )
         ) {
-            Text("Submit Questionnaire", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Save to Private Vault", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.width(8.dp))
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
         }
@@ -282,9 +293,9 @@ fun ClinicQuestionnaireScreen(
 
 @Composable
 private fun SectionHeading(title: String) {
-    Spacer(Modifier.height(26.dp))
-    Text(title, color = ClinicCyan, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(24.dp))
+    Text(title, color = ClinicCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
@@ -296,18 +307,18 @@ private fun FormField(
     multiline: Boolean = false,
     numeric: Boolean = false
 ) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 15.dp)) {
-        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        Text(label, color = ClinicInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { Text(placeholder, color = ClinicLight.copy(alpha = .65f)) },
+            placeholder = { Text(placeholder, color = ClinicLight.copy(alpha = .75f)) },
             modifier = Modifier.fillMaxWidth().then(if (multiline) Modifier.height(110.dp) else Modifier),
             singleLine = !multiline,
-            shape = RoundedCornerShape(11.dp),
+            shape = RoundedCornerShape(12.dp),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (numeric) androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text),
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = ClinicCyan, unfocusedBorderColor = ClinicLight.copy(alpha = .4f), cursorColor = ClinicCyan)
+            colors = sanctuaryTextFieldColors(containerColor = SanctuaryColors.OatMilkWhite)
         )
     }
 }
@@ -316,11 +327,16 @@ private fun FormField(
 @Composable
 private fun ChoiceGroup(title: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = ClinicInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEach { option ->
-                FilterChip(selected = selected == option, onClick = { onSelect(option) }, label = { Text(option) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ClinicCyan, selectedLabelColor = ClinicNavy, labelColor = ClinicLight))
+                FilterChip(
+                    selected = selected == option,
+                    onClick = { onSelect(option) },
+                    label = { Text(option) },
+                    colors = sanctuaryFilterChipColors(ClinicCyan)
+                )
             }
         }
     }
@@ -330,17 +346,22 @@ private fun ChoiceGroup(title: String, options: List<String>, selected: String, 
 @Composable
 private fun MultiChoice(title: String, options: List<String>, selected: List<String>, selectedColor: Color, helper: String = "") {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = ClinicInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         if (helper.isNotBlank()) Text(helper, color = ClinicLight, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEach { option ->
                 val checked = option in selected
-                FilterChip(selected = checked, onClick = {
-                    @Suppress("UNCHECKED_CAST")
-                    val mutable = selected as? androidx.compose.runtime.snapshots.SnapshotStateList<String>
-                    if (checked) mutable?.remove(option) else mutable?.add(option)
-                }, label = { Text(option) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = selectedColor, selectedLabelColor = ClinicNavy, labelColor = ClinicLight))
+                FilterChip(
+                    selected = checked,
+                    onClick = {
+                        @Suppress("UNCHECKED_CAST")
+                        val mutable = selected as? androidx.compose.runtime.snapshots.SnapshotStateList<String>
+                        if (checked) mutable?.remove(option) else mutable?.add(option)
+                    },
+                    label = { Text(option) },
+                    colors = sanctuaryFilterChipColors(selectedColor)
+                )
             }
         }
     }

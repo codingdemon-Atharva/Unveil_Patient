@@ -7,20 +7,46 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,31 +54,50 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.unveilpatient.doctor.ble.BleConnectionState
 import com.example.unveilpatient.doctor.ble.BleViewModel
-
-private val Navy = Color(0xFF061535)
-private val DarkNavy = Color(0xFF030B20)
-private val Cyan = Color(0xFF19C8E8)
-private val Green = Color(0xFF50E6B0)
-private val LightText = Color(0xFFB8C9DD)
-private val CardColor = Color(0xFF102647)
-private val RedAlert = Color(0xFFE53935)
-private val Amber = Color(0xFFFFA726)
+import com.example.unveilpatient.doctor.security.PatientBiometricGate
+import com.unveil.core.protocol.ClinicQrPayloadV2
+import com.unveil.core.protocol.MaskedBriefingV2
+import com.unveil.core.protocol.UnveilProtocolV2
+import com.unveil.core.theme.SanctuaryCard
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.SanctuaryOutlinedButton
+import com.unveil.core.theme.SanctuaryPillBadge
+import com.unveil.core.theme.SanctuaryPrimaryButton
+import com.unveil.core.theme.SanctuarySectionHeader
+import com.unveil.core.theme.SanctuaryTonalCard
+import com.unveil.core.theme.sanctuaryTextFieldColors
+import kotlinx.serialization.json.Json
 
 @Composable
 fun BlePeripheralScreen(
+    stagedBrief: MaskedBriefingV2? = null,
+    onBriefPushed: (MaskedBriefingV2, String) -> Unit = { _, _ -> },
     viewModel: BleViewModel = viewModel()
 ) {
     val context = LocalContext.current
-
     val bleState by viewModel.bleState(context).collectAsState()
     val isAdvertising by viewModel.isAdvertising(context).collectAsState()
-    val incomingRequest by viewModel.incomingRequest(context).collectAsState()
+    val connectedDeviceName by viewModel.connectedDeviceName(context).collectAsState()
+    val transferProgressPct by viewModel.transferProgressPct(context).collectAsState()
+    val activeTrustMatchCode by viewModel.activeTrustMatchCode(context).collectAsState()
+    val receivedTakeHomePlan by viewModel.receivedTakeHomePlan(context).collectAsState()
+    val receivedWipeReceipt by viewModel.receivedWipeReceipt(context).collectAsState()
+    val statusDetail by viewModel.statusDetail(context).collectAsState()
+
+    var qrJsonInput by remember { mutableStateOf("") }
+    var parsedQr by remember { mutableStateOf<ClinicQrPayloadV2?>(null) }
+    var qrValidationError by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var biometricStatus by remember { mutableStateOf<String?>(null) }
+    var pushDeliveredReceipt by remember { mutableStateOf<String?>(null) }
+
+    val jsonCodec = remember { Json { ignoreUnknownKeys = true } }
 
     var hasPermissions by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
             } else {
                 true
             }
@@ -64,7 +109,7 @@ fun BlePeripheralScreen(
     ) { permissions ->
         hasPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permissions[Manifest.permission.BLUETOOTH_ADVERTISE] == true &&
-                    permissions[Manifest.permission.BLUETOOTH_CONNECT] == true
+                permissions[Manifest.permission.BLUETOOTH_CONNECT] == true
         } else {
             true
         }
@@ -74,16 +119,14 @@ fun BlePeripheralScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (!hasPermissions) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                permissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.BLUETOOTH_ADVERTISE,
-                        Manifest.permission.BLUETOOTH_CONNECT,
-                        Manifest.permission.BLUETOOTH_SCAN
-                    )
+        if (!hasPermissions && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_ADVERTISE,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN
                 )
-            }
+            )
         } else {
             viewModel.checkBluetooth(context)
         }
@@ -92,466 +135,426 @@ fun BlePeripheralScreen(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Incoming Data Request & Consent Screen
-        if (incomingRequest != null) {
-            val req = incomingRequest!!
-            val approvalMap = remember(req) {
-                mutableStateMapOf<String, Boolean>().apply {
-                    req.requestedCategories.forEach { cat ->
-                        put(cat, true)
-                    }
-                    put("PROFILE", true)
-                    put("HEALTH_ISSUES", true)
-                    put("HEALTH_RECORDS", true)
-                    put("JOURNAL_ENTRIES", false)
-                    put("AI_SUMMARY", true)
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = CardColor),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(2.dp, Amber)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = Amber, modifier = Modifier.size(28.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Incoming Data Request", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("Doctor: ${req.doctorIdentity ?: "Verified Doctor"}", color = Cyan, fontSize = 13.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text("Request ID: ${req.requestId}", color = LightText, fontSize = 11.sp)
-                    Text("Session ID: ${req.sessionId}", color = LightText, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Review requested categories before sharing actual records:", color = LightText, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    val categoriesList = listOf(
-                        "PROFILE" to "Patient Profile Details",
-                        "HEALTH_ISSUES" to "Medical Conditions & Health Issues",
-                        "HEALTH_RECORDS" to "Health Records & Medical Reports",
-                        "JOURNAL_ENTRIES" to "Daily Journal Entries (Requires Explicit Consent)",
-                        "AI_SUMMARY" to "AI Consultation Summary"
+        // Patient-Owned Push Policy Banner (No Doctor-Pull Flow)
+        SanctuaryCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = SanctuaryColors.MintWash,
+            borderColor = SanctuaryColors.SirenForestGreen.copy(alpha = 0.3f)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.VerifiedUser, null, tint = SanctuaryColors.SirenForestGreen)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Patient-Owned Push Ready",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SanctuaryColors.SirenForestGreen
                     )
-
-                    categoriesList.forEach { (catKey, catLabel) ->
-                        val isChecked = approvalMap[catKey] ?: true
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = isChecked,
-                                onCheckedChange = { checked -> approvalMap[catKey] = checked },
-                                colors = CheckboxDefaults.colors(checkedColor = Cyan, uncheckedColor = LightText)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(catLabel, color = Color.White, fontSize = 13.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { viewModel.rejectRequest(context) },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAlert),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Close, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reject Request", fontWeight = FontWeight.Bold)
-                        }
-
-                        Button(
-                            onClick = {
-                                val approved = approvalMap.filter { it.value }.keys.toList()
-                                val rejected = approvalMap.filter { !it.value }.keys.toList()
-                                viewModel.approveAndTransfer(context, req, approved, rejected)
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Approve Selected", fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    Text(
+                        "Doctor's phone cannot browse or pull from your vault. Pair with the Clinic QR on the doctor's desk and push only this session brief.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SanctuaryColors.EspressoInk
+                    )
                 }
             }
         }
 
-        // BLE Peripheral Banner Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardColor),
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, Cyan.copy(alpha = 0.35f))
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+        // BLE Radio Control Card
+        val statusLabel = when (val state = bleState) {
+            BleConnectionState.Idle -> "Idle"
+            BleConnectionState.Advertising -> "BLE V2 Beacon Active"
+            BleConnectionState.Ready -> "Radio Ready"
+            BleConnectionState.BluetoothDisabled -> "Bluetooth Off"
+            BleConnectionState.BluetoothNotSupported -> "Bluetooth Unsupported"
+            BleConnectionState.PermissionRequired -> "Permissions Required"
+            is BleConnectionState.Connected -> "Paired: ${state.deviceName}"
+            is BleConnectionState.SecureSessionEstablished -> "ECDH Verified (${state.doctorIdentity})"
+            BleConnectionState.Transferring -> "Transmitting UNV2 Chunks..."
+            is BleConnectionState.Disconnected -> state.reason ?: "Disconnected"
+            is BleConnectionState.Error -> "Error: ${state.message}"
+            else -> state::class.simpleName ?: "Ready"
+        }
+
+        SanctuaryCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Cyan.copy(alpha = 0.15f)),
+                            .background(
+                                if (isAdvertising) SanctuaryColors.MintWash else SanctuaryColors.SecondaryFoam
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Cyan)
+                        Icon(
+                            imageVector = if (bleState == BleConnectionState.BluetoothDisabled) {
+                                Icons.Default.BluetoothDisabled
+                            } else {
+                                Icons.Default.Bluetooth
+                            },
+                            contentDescription = null,
+                            tint = if (isAdvertising) SanctuaryColors.MatchaSage else SanctuaryColors.SirenForestGreen
+                        )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("BLE Peripheral GATT Server", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Unveil Doctor Secure Connection", color = Cyan, fontSize = 12.sp)
-                    }
-                    val statusBadgeColor = when (bleState) {
-                        is BleConnectionState.SecureSessionEstablished -> Green
-                        is BleConnectionState.Connected -> Green
-                        is BleConnectionState.Transferring -> Green
-                        is BleConnectionState.Advertising -> Cyan
-                        is BleConnectionState.ConnectionRequested -> Cyan
-                        is BleConnectionState.CheckingPermissions,
-                        is BleConnectionState.CheckingHardware,
-                        is BleConnectionState.Starting,
-                        is BleConnectionState.Stopping,
-                        is BleConnectionState.Authenticating,
-                        is BleConnectionState.ConsentPending -> Amber
-                        is BleConnectionState.BluetoothDisabled,
-                        is BleConnectionState.BluetoothNotSupported,
-                        is BleConnectionState.BleAdvertisingUnsupported,
-                        is BleConnectionState.PermissionRequired,
-                        is BleConnectionState.HardwareCheckFailed,
-                        is BleConnectionState.Error -> RedAlert
-                        else -> LightText
-                    }
-                    val statusText = when (bleState) {
-                        is BleConnectionState.BluetoothDisabled -> "Bluetooth Disabled"
-                        is BleConnectionState.BluetoothNotSupported -> "Not Supported"
-                        is BleConnectionState.BleAdvertisingUnsupported -> "Adv Unsupported"
-                        is BleConnectionState.PermissionRequired -> "Permission Needed"
-                        is BleConnectionState.HardwareCheckFailed -> "Check Failed"
-                        is BleConnectionState.Ready -> "Ready"
-                        is BleConnectionState.Advertising -> "Advertising"
-                        is BleConnectionState.ConnectionRequested -> "Connecting"
-                        is BleConnectionState.Connected -> "Connected"
-                        is BleConnectionState.Discovering -> "Discovering"
-                        is BleConnectionState.Authenticating -> "Authenticating"
-                        is BleConnectionState.SecureSessionEstablished -> "Secure Session"
-                        is BleConnectionState.ConsentPending -> "Consent Pending"
-                        is BleConnectionState.Transferring -> "Transferring"
-                        is BleConnectionState.Disconnecting -> "Disconnecting"
-                        is BleConnectionState.Disconnected -> "Disconnected"
-                        is BleConnectionState.Error -> "Error"
-                        is BleConnectionState.Idle -> "Idle"
-                        is BleConnectionState.CheckingPermissions -> "Checking Permissions"
-                        is BleConnectionState.CheckingHardware -> "Checking Hardware"
-                        is BleConnectionState.Starting -> "Starting GATT"
-                        is BleConnectionState.Stopping -> "Stopping"
-                        is BleConnectionState.HardwareSupported -> "Supported"
-                    }
-                    Surface(
-                        color = statusBadgeColor.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(50)
-                    ) {
+                    Spacer(Modifier.width(12.dp))
+                    Column {
                         Text(
-                            text = statusText,
-                            color = statusBadgeColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            "Encrypted BLE V2 Transport",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SanctuaryColors.EspressoInk
+                        )
+                        Text(
+                            connectedDeviceName?.let { "Link: $it" } ?: statusLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SanctuaryColors.MochaMuted
                         )
                     }
                 }
+                SanctuaryPillBadge(
+                    text = if (isAdvertising) "Active" else "Standby",
+                    containerColor = if (isAdvertising) SanctuaryColors.MintWash else SanctuaryColors.SecondaryFoam,
+                    contentColor = if (isAdvertising) SanctuaryColors.MatchaSage else SanctuaryColors.MochaMuted
+                )
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-                // Detailed State handler preventing infinite loading
-                when (val state = bleState) {
-                    is BleConnectionState.CheckingPermissions,
-                    is BleConnectionState.CheckingHardware,
-                    is BleConnectionState.Starting -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(color = Cyan, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = when (state) {
-                                    is BleConnectionState.CheckingPermissions -> "Checking Bluetooth permissions..."
-                                    is BleConnectionState.CheckingHardware -> "Validating Bluetooth LE hardware & peripheral support..."
-                                    else -> "Starting GATT server & broadcasting..."
-                                },
-                                color = LightText,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                    is BleConnectionState.BluetoothDisabled -> {
-                        Text(
-                            text = "Bluetooth is disabled on this device. Please enable Bluetooth to allow Unveil Doctor to connect.",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { viewModel.checkBluetooth(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Check Bluetooth Status", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.BluetoothNotSupported -> {
-                        Text(
-                            text = "Bluetooth is not supported on this device. Unveil Patient requires Bluetooth LE hardware.",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    is BleConnectionState.BleAdvertisingUnsupported -> {
-                        Text(
-                            text = "BLE Peripheral Advertising (multiple advertisement support) is unsupported on this device. This phone cannot operate as the required Patient peripheral.",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    is BleConnectionState.PermissionRequired -> {
-                        Text(
-                            text = "Required Bluetooth permissions (Advertise & Connect) have not been granted.",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    permissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.BLUETOOTH_ADVERTISE,
-                                            Manifest.permission.BLUETOOTH_CONNECT,
-                                            Manifest.permission.BLUETOOTH_SCAN
-                                        )
-                                    )
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Grant Bluetooth Permissions", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.HardwareCheckFailed -> {
-                        Text(
-                            text = "Hardware validation or GATT server registration failed.",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { viewModel.checkBluetooth(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Retry Hardware Check", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.Connected -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(DarkNavy, RoundedCornerShape(14.dp))
-                                .padding(14.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Verified, contentDescription = null, tint = Green, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Connected Doctor's Device", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text("Device Name: ${state.deviceName}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("Address: ${state.deviceAddress}", color = LightText, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("GATT connection active. Awaiting authenticated cryptographic handshake.", color = LightText, fontSize = 12.sp)
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = { viewModel.disconnect(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Disconnect Session", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.SecureSessionEstablished -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(DarkNavy, RoundedCornerShape(14.dp))
-                                .padding(14.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = Green, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Secure Session Established", color = Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text("Doctor Identity: ${state.doctorIdentity}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("Session ID: ${state.sessionId}", color = Cyan, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("Authenticated with Ephemeral ECDH & AES-256-GCM encryption. Ready for patient consent & data transfer.", color = LightText, fontSize = 12.sp)
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = { viewModel.disconnect(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Terminate Secure Session", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.Disconnected -> {
-                        Text(
-                            text = "Session ended: ${state.reason ?: "Disconnected"}",
-                            color = LightText,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { viewModel.startAdvertising(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Restart Advertising", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    is BleConnectionState.Error -> {
-                        Text(
-                            text = "BLE Error: ${state.message}",
-                            color = RedAlert,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { viewModel.startAdvertising(context) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Retry Advertising", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    else -> {
-                        Text(
-                            text = "When enabled, your device advertises its secure Unveil service. Unveil Doctor can discover and connect directly via Bluetooth LE.",
-                            color = LightText,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Patient Availability", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(if (isAdvertising) "Broadcasting BLE advertisement" else "Advertising paused", color = LightText, fontSize = 12.sp)
-                            }
-                            Switch(
-                                checked = isAdvertising,
-                                onCheckedChange = { enabled ->
-                                    if (enabled) {
-                                        viewModel.startAdvertising(context)
-                                    } else {
-                                        viewModel.stopAdvertising(context)
-                                    }
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Navy,
-                                    checkedTrackColor = Cyan,
-                                    uncheckedThumbColor = LightText,
-                                    uncheckedTrackColor = DarkNavy
+            if (!hasPermissions) {
+                SanctuaryPrimaryButton(
+                    text = "Grant Bluetooth Permissions",
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_ADVERTISE,
+                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                    Manifest.permission.BLUETOOTH_SCAN
                                 )
                             )
                         }
-
-                        if (!hasPermissions) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        permissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.BLUETOOTH_ADVERTISE,
-                                                Manifest.permission.BLUETOOTH_CONNECT,
-                                                Manifest.permission.BLUETOOTH_SCAN
-                                            )
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Cyan)
-                            ) {
-                                Text("Grant Bluetooth Permissions", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isAdvertising) {
+                        SanctuaryOutlinedButton(
+                            text = "Stop Beacon",
+                            onClick = { viewModel.stopAdvertising(context) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        SanctuaryPrimaryButton(
+                            text = "Open BLE Link",
+                            onClick = { viewModel.startAdvertising(context) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (connectedDeviceName != null) {
+                        SanctuaryOutlinedButton(
+                            text = "Disconnect",
+                            onClick = { viewModel.disconnect(context) },
+                            accentColor = SanctuaryColors.TerracottaAlert,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         }
 
-        // Protocol Specifications Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = DarkNavy),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = Green, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Robust Unveil BLE Protocol", color = Green, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        // Clinic QR OOB Pairing Card
+        SanctuaryCard(modifier = Modifier.fillMaxWidth()) {
+            SanctuarySectionHeader(
+                title = "Pair via Clinic QR",
+                subtitle = "Binds ephemeral secp256r1 key + 4-digit Trust Match Code",
+                trailing = {
+                    Icon(
+                        Icons.Default.QrCodeScanner,
+                        contentDescription = null,
+                        tint = SanctuaryColors.SirenForestGreen
+                    )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Service UUID: 8f7a1000-7d6b-4c3a-9e21-6b8f2a1c0001", color = LightText, fontSize = 11.sp)
-                Text("Control Characteristic (Read/Write/Notify): 8f7a1001-...", color = LightText, fontSize = 11.sp)
-                Text("Data Characteristic (Structured Transfer): 8f7a1002-...", color = LightText, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Diagnostic status: Non-blocking hardware checks guarantee finite state termination with actionable retry and error recovery.", color = LightText.copy(alpha = 0.7f), fontSize = 10.sp)
+            )
+            Spacer(Modifier.height(12.dp))
+
+            SanctuaryPrimaryButton(
+                text = "Scan Clinic QR with Camera",
+                onClick = { showQrScanner = true },
+                icon = Icons.Default.QrCodeScanner,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = qrJsonInput,
+                onValueChange = {
+                    qrJsonInput = it
+                    qrValidationError = null
+                },
+                label = { Text("Clinic QR Payload JSON") },
+                placeholder = { Text("Or paste scanned ClinicQrPayloadV2 JSON from Doctor screen...") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 4,
+                shape = RoundedCornerShape(12.dp),
+                colors = sanctuaryTextFieldColors()
+            )
+
+            if (qrValidationError != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    qrValidationError.orEmpty(),
+                    color = SanctuaryColors.TerracottaAlert,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            SanctuaryOutlinedButton(
+                text = "Verify Pasted QR Handshake",
+                onClick = {
+                    runCatching {
+                        val decoded = jsonCodec.decodeFromString<ClinicQrPayloadV2>(qrJsonInput.trim())
+                        if (decoded.expiresAtMillis > 0L && System.currentTimeMillis() > decoded.expiresAtMillis) {
+                            error("Clinic QR token expired after 60s. Ask the doctor's desk screen to refresh.")
+                        }
+                        decoded
+                    }.onSuccess { payload ->
+                        parsedQr = payload
+                        qrValidationError = null
+                    }.onFailure { err ->
+                        parsedQr = null
+                        qrValidationError = err.message ?: "Invalid Clinic QR format."
+                    }
+                },
+                icon = Icons.Default.QrCodeScanner,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (showQrScanner) {
+                QrCameraScannerDialog(
+                    onQrDecoded = { scanned ->
+                        qrJsonInput = scanned
+                        showQrScanner = false
+                        runCatching {
+                            val decoded = jsonCodec.decodeFromString<ClinicQrPayloadV2>(scanned.trim())
+                            if (decoded.expiresAtMillis > 0L && System.currentTimeMillis() > decoded.expiresAtMillis) {
+                                error("Clinic QR token expired after 60s. Ask the doctor's desk screen to refresh.")
+                            }
+                            decoded
+                        }.onSuccess { payload ->
+                            parsedQr = payload
+                            qrValidationError = null
+                        }.onFailure { err ->
+                            parsedQr = null
+                            qrValidationError = err.message ?: "Invalid Clinic QR format."
+                        }
+                    },
+                    onDismiss = { showQrScanner = false }
+                )
+            }
+
+            parsedQr?.let { qr ->
+                Spacer(Modifier.height(14.dp))
+                SanctuaryTonalCard(containerColor = SanctuaryColors.MintWash, contentPadding = 14.dp) {
+                    Text(
+                        "${qr.doctorDisplayName} · ${qr.clinicName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SanctuaryColors.EspressoInk
+                    )
+                    Text(
+                        "${qr.clinicSpecialty} · Service BLE V2 (${UnveilProtocolV2.SERVICE_UUID_V2.toString().take(8)})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SanctuaryColors.MochaMuted
+                    )
+                }
+            }
+        }
+
+        // Biometric Gate & Push Summary Card
+        SanctuaryCard(modifier = Modifier.fillMaxWidth()) {
+            SanctuarySectionHeader(
+                title = "Push Masked Clinical Brief",
+                subtitle = if (stagedBrief != null) {
+                    "Shield Level ${stagedBrief.maskingLevel.level} · ${stagedBrief.patientDisplayAlias}"
+                } else {
+                    "Prepare your brief on the first tab before pushing"
+                }
+            )
+            Spacer(Modifier.height(12.dp))
+
+            if (stagedBrief != null) {
+                SanctuaryTonalCard(containerColor = SanctuaryColors.SecondaryFoam, contentPadding = 12.dp) {
+                    Text(
+                        "Complaint: ${stagedBrief.presentingComplaint.ifBlank { "Not specified" }}",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = SanctuaryColors.EspressoInk
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stagedBrief.maskedClinicalContext,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SanctuaryColors.MochaMuted
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "4-Digit Trust Code",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SanctuaryColors.MochaMuted
+                        )
+                        Surface(
+                            color = SanctuaryColors.OatMilkWhite,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SanctuaryColors.SirenForestGreen.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = activeTrustMatchCode ?: stagedBrief.trustMatchCode,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = SanctuaryColors.SirenForestGreen,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                SanctuaryPrimaryButton(
+                    text = "Unlock Biometric & Push Brief",
+                    onClick = {
+                        PatientBiometricGate.authenticateForClinicPush(
+                            context = context,
+                            onSuccess = {
+                                biometricStatus = "Biometric verified · Executing ECDH + UNV2 binary push..."
+                                viewModel.pushMaskedBriefing(context, parsedQr, stagedBrief) { outcome ->
+                                    outcome.onSuccess { res ->
+                                        val note = if (res.transmittedOverBle) {
+                                            "Transmitted ${res.frameCount} CRC-16 UNV2 frames (${res.encryptedBytes} B AES-GCM) over BLE V2. Trust #${res.trustMatchCode}."
+                                        } else {
+                                            "Sealed ${res.frameCount} UNV2 frames locally (${res.encryptedBytes} B AES-GCM) & appended Black-Box audit entry. Trust #${res.trustMatchCode}."
+                                        }
+                                        pushDeliveredReceipt = note
+                                        onBriefPushed(stagedBrief, note)
+                                    }.onFailure { err ->
+                                        biometricStatus = "Push failed: ${err.message}"
+                                    }
+                                }
+                            },
+                            onError = { err ->
+                                biometricStatus = "Biometric paused: $err"
+                            }
+                        )
+                    },
+                    icon = Icons.Default.Fingerprint,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Text(
+                    "Go to 'Prepare & Mask Brief' to review and stage your redacted summary first.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SanctuaryColors.MochaMuted
+                )
+            }
+
+            if (biometricStatus != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    biometricStatus.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SanctuaryColors.MatchaSage
+                )
+            }
+
+            if (bleState == BleConnectionState.Transferring || transferProgressPct in 1f..99.9f) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { (transferProgressPct / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = SanctuaryColors.SirenForestGreen,
+                    trackColor = SanctuaryColors.SecondaryFoam
+                )
+            }
+
+            if (statusDetail != null || pushDeliveredReceipt != null) {
+                Spacer(Modifier.height(12.dp))
+                SanctuaryTonalCard(containerColor = SanctuaryColors.MintWash, contentPadding = 12.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, null, tint = SanctuaryColors.MatchaSage)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "UNV2 Cryptographic Status",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SanctuaryColors.MatchaSage
+                            )
+                            Text(
+                                statusDetail ?: pushDeliveredReceipt.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SanctuaryColors.EspressoInk
+                            )
+                        }
+                    }
+                }
+            }
+
+            receivedTakeHomePlan?.let { plan ->
+                Spacer(Modifier.height(12.dp))
+                SanctuaryTonalCard(containerColor = SanctuaryColors.CaramelWash, contentPadding = 12.dp) {
+                    Text(
+                        "Take-Home Plan from ${plan.doctorDisplayName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SanctuaryColors.EspressoInk
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(plan.biologicalExplanation, style = MaterialTheme.typography.bodyMedium, color = SanctuaryColors.EspressoInk)
+                    if (plan.counselingReferralNote.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Counseling Care: ${plan.counselingReferralNote}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SanctuaryColors.SirenForestGreen
+                        )
+                    }
+                }
+            }
+
+            receivedWipeReceipt?.let { receipt ->
+                Spacer(Modifier.height(12.dp))
+                SanctuaryTonalCard(containerColor = SanctuaryColors.SecondaryFoam, contentPadding = 12.dp) {
+                    Text(
+                        "Clinic Wipe Proof Received (${receipt.triggerReason})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SanctuaryColors.MatchaSage
+                    )
+                    Text(
+                        "SHA-256 Digest: ${receipt.proofDigestHex.take(24)}... Logged to Consent Black-Box.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SanctuaryColors.MochaMuted
+                    )
+                }
             }
         }
     }

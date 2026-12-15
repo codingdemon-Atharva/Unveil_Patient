@@ -35,13 +35,20 @@ import com.example.unveilpatient.data.repository.HealthRecordRepository
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.sanctuaryFilterChipColors
+import com.unveil.core.theme.sanctuarySwitchColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 
-private val Navy = Color(0xFF061535)
-private val DarkNavy = Color(0xFF030B20)
-private val Cyan = Color(0xFF19C8E8)
-private val Green = Color(0xFF50E6B0)
-private val LightText = Color(0xFFB8C9DD)
-private val CardColor = Color(0xFF102647)
+private val Navy = SanctuaryColors.WarmCupCream
+private val DarkNavy = SanctuaryColors.SecondaryFoam
+private val Cyan = SanctuaryColors.SirenForestGreen
+private val Green = SanctuaryColors.MatchaSage
+private val LightText = SanctuaryColors.MochaMuted
+private val CardColor = SanctuaryColors.OatMilkWhite
+private val InkText = SanctuaryColors.EspressoInk
+private val BorderCol = SanctuaryColors.ParchmentBorder
+private val ErrorRed = SanctuaryColors.TerracottaAlert
 
 val HEALTH_CATEGORIES = listOf(
     "Prescriptions",
@@ -87,8 +94,8 @@ fun HealthRecordsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(DarkNavy, Navy)))
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .background(Navy)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         // Top Bar
         Row(
@@ -96,19 +103,19 @@ fun HealthRecordsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = InkText)
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("Health Records", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("Securely managed medical documents", color = LightText, fontSize = 12.sp)
+                Text("Health Records", color = InkText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Encrypted local medical documents", color = LightText, fontSize = 12.sp)
             }
             Button(
                 onClick = {
                     editingRecord = null
                     showAddEditDialog = true
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
@@ -124,7 +131,7 @@ fun HealthRecordsScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search records, notes or files...", color = LightText.copy(alpha = 0.6f)) },
+            placeholder = { Text("Search records, notes or files...", color = LightText.copy(alpha = 0.7f)) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = Cyan) },
             trailingIcon = {
                 if (searchQuery.isNotBlank()) {
@@ -135,15 +142,7 @@ fun HealthRecordsScreen(
             },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Cyan,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                cursorColor = Cyan,
-                focusedContainerColor = CardColor,
-                unfocusedContainerColor = CardColor
-            ),
+            colors = sanctuaryTextFieldColors(containerColor = CardColor),
             singleLine = true
         )
 
@@ -161,17 +160,12 @@ fun HealthRecordsScreen(
                     selected = isSelected,
                     onClick = { selectedCategoryFilter = category },
                     label = { Text(category, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Cyan,
-                        selectedLabelColor = Navy,
-                        containerColor = CardColor,
-                        labelColor = LightText
-                    ),
+                    colors = sanctuaryFilterChipColors(Cyan),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
                         selectedBorderColor = Cyan,
-                        borderColor = Color.White.copy(alpha = 0.15f)
+                        borderColor = BorderCol
                     )
                 )
             }
@@ -188,9 +182,9 @@ fun HealthRecordsScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.FolderOpen, null, tint = LightText.copy(alpha = 0.5f), modifier = Modifier.size(54.dp))
+                    Icon(Icons.Default.FolderOpen, null, tint = LightText.copy(alpha = 0.55f), modifier = Modifier.size(54.dp))
                     Spacer(Modifier.height(12.dp))
-                    Text("No health records found", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("No health records found", color = InkText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text("Add prescriptions, lab reports or documents to keep them organised.", color = LightText, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
@@ -304,7 +298,7 @@ fun HealthRecordsScreen(
                             repository.deleteRecord(rec)
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF5350))
+                    colors = ButtonDefaults.textButtonColors(contentColor = ErrorRed)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
@@ -315,7 +309,7 @@ fun HealthRecordsScreen(
                 }
             },
             containerColor = CardColor,
-            titleContentColor = Color.White,
+            titleContentColor = InkText,
             textContentColor = LightText
         )
     }
@@ -338,7 +332,7 @@ fun HealthRecordItemCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardColor),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        border = BorderStroke(1.dp, BorderCol)
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(
@@ -347,7 +341,7 @@ fun HealthRecordItemCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Cyan.copy(alpha = 0.12f)
+                    color = SanctuaryColors.MintWash
                 ) {
                     Text(
                         text = record.category,
@@ -365,7 +359,7 @@ fun HealthRecordItemCard(
 
             Text(
                 text = record.title,
-                color = Color.White,
+                color = InkText,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -399,7 +393,7 @@ fun HealthRecordItemCard(
             }
 
             Spacer(Modifier.height(12.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(BorderCol))
             Spacer(Modifier.height(8.dp))
 
             Row(
@@ -413,12 +407,7 @@ fun HealthRecordItemCard(
                     Switch(
                         checked = record.includeInAiAnalysis,
                         onCheckedChange = onAiPermissionChanged,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Navy,
-                            checkedTrackColor = Green,
-                            uncheckedThumbColor = LightText,
-                            uncheckedTrackColor = DarkNavy
-                        ),
+                        colors = sanctuarySwitchColors(Green),
                         modifier = Modifier.scale(0.75f)
                     )
                     Spacer(Modifier.width(4.dp))
@@ -434,7 +423,7 @@ fun HealthRecordItemCard(
                     Icon(Icons.Default.Edit, "Edit", tint = LightText, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFEF5350), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Delete, "Delete", tint = ErrorRed, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -502,7 +491,7 @@ fun AddEditHealthRecordDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (record == null) "Add Health Record" else "Edit Health Record", color = Color.White)
+            Text(if (record == null) "Add Health Record" else "Edit Health Record", color = InkText)
         },
         text = {
             Column(
@@ -517,16 +506,7 @@ fun AddEditHealthRecordDialog(
                     label = { Text("Record Title *") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Cyan,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedLabelColor = Cyan,
-                        unfocusedLabelColor = LightText,
-                        focusedContainerColor = CardColor,
-                        unfocusedContainerColor = CardColor
-                    )
+                    colors = sanctuaryTextFieldColors(containerColor = DarkNavy)
                 )
 
                 // Category dropdown
@@ -543,16 +523,7 @@ fun AddEditHealthRecordDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Cyan,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedLabelColor = Cyan,
-                            unfocusedLabelColor = LightText,
-                            focusedContainerColor = CardColor,
-                            unfocusedContainerColor = CardColor
-                        )
+                        colors = sanctuaryTextFieldColors(containerColor = DarkNavy)
                     )
                     ExposedDropdownMenu(
                         expanded = expandedCategory,
@@ -561,7 +532,7 @@ fun AddEditHealthRecordDialog(
                     ) {
                         HEALTH_CATEGORIES.forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(cat, color = Color.White) },
+                                text = { Text(cat, color = InkText) },
                                 onClick = {
                                     category = cat
                                     expandedCategory = false
@@ -576,8 +547,8 @@ fun AddEditHealthRecordDialog(
                     onClick = { datePickerDialog.show() },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    border = BorderStroke(1.dp, BorderCol),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = InkText)
                 ) {
                     Icon(Icons.Default.DateRange, null, tint = Cyan)
                     Spacer(Modifier.width(8.dp))
@@ -597,13 +568,13 @@ fun AddEditHealthRecordDialog(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Description, null, tint = Green, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(documentName ?: "Document", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(documentName ?: "Document", color = InkText, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             IconButton(onClick = {
                                 documentUri = null
                                 documentName = null
                                 documentMimeType = null
                             }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Close, "Remove", tint = Color(0xFFEF5350))
+                                Icon(Icons.Default.Close, "Remove", tint = ErrorRed)
                             }
                         }
                     } else {
@@ -611,6 +582,7 @@ fun AddEditHealthRecordDialog(
                             onClick = { documentLauncher.launch(arrayOf("application/pdf", "image/*", "*/*")) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Cyan.copy(alpha = 0.45f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Cyan)
                         ) {
                             Icon(Icons.Default.AttachFile, null)
@@ -625,16 +597,7 @@ fun AddEditHealthRecordDialog(
                     onValueChange = { notes = it },
                     label = { Text("Notes / Observations") },
                     modifier = Modifier.fillMaxWidth().height(100.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Cyan,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedLabelColor = Cyan,
-                        unfocusedLabelColor = LightText,
-                        focusedContainerColor = CardColor,
-                        unfocusedContainerColor = CardColor
-                    )
+                    colors = sanctuaryTextFieldColors(containerColor = DarkNavy)
                 )
 
                 Row(
@@ -644,11 +607,11 @@ fun AddEditHealthRecordDialog(
                     Checkbox(
                         checked = includeInAiAnalysis,
                         onCheckedChange = { includeInAiAnalysis = it },
-                        colors = CheckboxDefaults.colors(checkedColor = Green, uncheckedColor = LightText)
+                        colors = CheckboxDefaults.colors(checkedColor = Green, checkmarkColor = Color.White, uncheckedColor = LightText)
                     )
                     Spacer(Modifier.width(4.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Include in AI Analysis", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Include in AI Analysis", color = InkText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text("Requires explicit permission (Health records remain separate from daily journal)", color = LightText, fontSize = 11.sp, lineHeight = 14.sp)
                     }
                 }
@@ -662,7 +625,7 @@ fun AddEditHealthRecordDialog(
                     }
                 },
                 enabled = title.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy)
+                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White)
             ) {
                 Text("Save Record", fontWeight = FontWeight.Bold)
             }
@@ -693,12 +656,12 @@ fun HealthRecordDetailDialog(
             Column {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Cyan.copy(alpha = 0.15f)
+                    color = SanctuaryColors.MintWash
                 ) {
                     Text(record.category, color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(record.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(record.title, color = InkText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -718,7 +681,7 @@ fun HealthRecordDetailDialog(
                     Column {
                         Text("NOTES", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                         Spacer(Modifier.height(4.dp))
-                        Text(record.notes, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                        Text(record.notes, color = InkText, fontSize = 14.sp, lineHeight = 20.sp)
                     }
                 }
 
@@ -736,7 +699,7 @@ fun HealthRecordDetailDialog(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = record.documentName ?: "Document",
-                                color = Color.White,
+                                color = InkText,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f),
@@ -753,7 +716,7 @@ fun HealthRecordDetailDialog(
                                         context.startActivity(intent)
                                     } catch (_: Exception) {}
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Navy),
+                                colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.White),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
@@ -770,16 +733,11 @@ fun HealthRecordDetailDialog(
                     Switch(
                         checked = record.includeInAiAnalysis,
                         onCheckedChange = onAiPermissionChanged,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Navy,
-                            checkedTrackColor = Green,
-                            uncheckedThumbColor = LightText,
-                            uncheckedTrackColor = DarkNavy
-                        )
+                        colors = sanctuarySwitchColors(Green)
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Include in AI Analysis", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Include in AI Analysis", color = InkText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(if (record.includeInAiAnalysis) "AI has permission to analyse this record" else "Excluded from AI analysis", color = LightText, fontSize = 11.sp)
                     }
                 }
@@ -789,7 +747,7 @@ fun HealthRecordDetailDialog(
             Row {
                 TextButton(
                     onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF5350))
+                    colors = ButtonDefaults.textButtonColors(contentColor = ErrorRed)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
@@ -799,7 +757,7 @@ fun HealthRecordDetailDialog(
                 }
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy)
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White)
                 ) {
                     Text("Close", fontWeight = FontWeight.Bold)
                 }

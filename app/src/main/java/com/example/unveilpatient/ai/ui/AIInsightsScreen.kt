@@ -24,17 +24,33 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.unveilpatient.ai.analysis.LongitudinalCorrelator
 import com.example.unveilpatient.ai.model.*
+import com.example.unveilpatient.ai.safety.ClinicalSafetyFirewall
+import com.example.unveilpatient.data.local.HealthIssueEntity
+import com.example.unveilpatient.data.local.HealthRecordEntity
+import com.example.unveilpatient.data.local.JournalEntryEntity
+import com.example.unveilpatient.data.local.PatientEntity
+import com.example.unveilpatient.ui.components.SomaticTimelineChartCard
+import com.unveil.core.protocol.MaskingShieldLevel
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.SanctuaryPillBadge
+import com.unveil.core.theme.sanctuaryFilterChipColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val UnveilNavy = Color(0xFF061535)
-private val UnveilDarkNavy = Color(0xFF030B20)
-private val UnveilCyan = Color(0xFF19C8E8)
-private val UnveilGreen = Color(0xFF50E6B0)
-private val UnveilLight = Color(0xFFB8C9DD)
-private val UnveilCard = Color(0xFF102647)
+private val UnveilNavy = SanctuaryColors.SecondaryFoam
+private val UnveilDarkNavy = SanctuaryColors.WarmCupCream
+private val UnveilCyan = SanctuaryColors.SirenForestGreen
+private val UnveilGreen = SanctuaryColors.MatchaSage
+private val UnveilLight = SanctuaryColors.MochaMuted
+private val UnveilCard = SanctuaryColors.OatMilkWhite
+private val UnveilInk = SanctuaryColors.EspressoInk
+private val UnveilBorder = SanctuaryColors.ParchmentBorder
+private val UnveilAmber = SanctuaryColors.CaramelWarmth
+private val UnveilRed = SanctuaryColors.TerracottaAlert
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,7 +58,11 @@ fun AIInsightsScreen(
     patientName: String,
     mainConcern: String,
     result: AiAnalysisResult,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    approvedJournalEntries: List<JournalEntryEntity> = emptyList(),
+    approvedHealthRecords: List<HealthRecordEntity> = emptyList(),
+    healthIssues: List<HealthIssueEntity> = emptyList(),
+    patientEntity: PatientEntity? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val clipboardManager = LocalClipboardManager.current
@@ -77,9 +97,40 @@ fun AIInsightsScreen(
     var selectedRating by remember { mutableStateOf(FeedbackRating.HELPFUL) }
     var feedbackNote by remember { mutableStateOf("") }
 
-    // Doctor Sharing Approval State
+    // Doctor Sharing Approval & Masking Shield Level
     var isApprovedForDoctorSharing by remember { mutableStateOf(false) }
     var showApprovalDialog by remember { mutableStateOf(false) }
+    var selectedShieldLevel by remember { mutableStateOf(MaskingShieldLevel.LEVEL_1_CONTEXTUAL_CLINICAL) }
+
+    val sandboxAudit = remember(
+        selectedShieldLevel,
+        approvedJournalEntries,
+        approvedHealthRecords,
+        healthIssues,
+        patientEntity,
+        mainConcern
+    ) {
+        val rawTexts = listOf(mainConcern) + approvedJournalEntries.map { "${it.title} ${it.description}" }
+        val candidate = LongitudinalCorrelator.synthesizeMaskedBriefing(
+            patient = patientEntity,
+            healthIssues = healthIssues,
+            approvedJournals = approvedJournalEntries,
+            approvedRecords = approvedHealthRecords,
+            shieldLevel = selectedShieldLevel
+        )
+        val validIds = (
+            healthIssues.map { "issue:${it.id}" } +
+                approvedJournalEntries.map { "journal:${it.id}" } +
+                approvedHealthRecords.map { "record:${it.id}" }
+            ).toSet()
+        ClinicalSafetyFirewall.inspectAndSanitizeBriefing(
+            candidate = candidate,
+            validVaultRecordIds = validIds,
+            protectedFullName = patientEntity?.name ?: patientName,
+            protectedLocation = patientEntity?.location.orEmpty(),
+            rawTextsForCrisisCheck = rawTexts
+        )
+    }
 
     if (isDismissed) {
         Box(
@@ -89,11 +140,14 @@ fun AIInsightsScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.VisibilityOff, null, tint = UnveilLight, modifier = Modifier.size(48.dp))
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("AI Insights have been dismissed.", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("AI Insights have been dismissed.", color = UnveilInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("Your original patient records remain fully preserved.", color = UnveilLight, fontSize = 13.sp)
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = { isDismissed = false }) {
+                Button(
+                    onClick = { isDismissed = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan, contentColor = Color.White)
+                ) {
                     Text("Restore Insights")
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -111,9 +165,9 @@ fun AIInsightsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "AI Health Insights & Intelligence",
+                            text = "AI Health Insights & Shield",
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = UnveilInk
                         )
                         Text(
                             text = "Evidence strength: ${result.evidenceStrengthLabel}",
@@ -127,24 +181,23 @@ fun AIInsightsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Go back",
-                            tint = Color.White
+                            tint = UnveilInk
                         )
                     }
                 },
                 actions = {
-                    // Management Actions Menu
                     IconButton(onClick = { isSaved = !isSaved }) {
                         Icon(
                             imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Save Analysis",
-                            tint = if (isSaved) UnveilGreen else Color.White
+                            tint = if (isSaved) UnveilGreen else UnveilInk
                         )
                     }
                     IconButton(onClick = { showPreviousSummaryDialog = true }) {
-                        Icon(Icons.Default.History, contentDescription = "Review Previous Analysis", tint = Color.White)
+                        Icon(Icons.Default.History, contentDescription = "Review Previous Analysis", tint = UnveilInk)
                     }
                     IconButton(onClick = { showRemoveConfirmDialog = true }) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "Remove Generated Analysis", tint = Color(0xFFE57373))
+                        Icon(Icons.Default.DeleteSweep, contentDescription = "Remove Generated Analysis", tint = UnveilRed)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = UnveilDarkNavy)
@@ -163,7 +216,7 @@ fun AIInsightsScreen(
                 selectedTabIndex = selectedTab,
                 containerColor = UnveilDarkNavy,
                 contentColor = UnveilCyan,
-                divider = { HorizontalDivider(color = Color.White.copy(alpha = 0.1f)) }
+                divider = { HorizontalDivider(color = UnveilBorder) }
             ) {
                 Tab(
                     selected = selectedTab == 0,
@@ -171,6 +224,7 @@ fun AIInsightsScreen(
                     text = {
                         Text(
                             "Insights & Evidence",
+                            color = if (selectedTab == 0) UnveilCyan else UnveilLight,
                             fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 14.sp
                         )
@@ -181,7 +235,8 @@ fun AIInsightsScreen(
                     onClick = { selectedTab = 1 },
                     text = {
                         Text(
-                            "Doctor Summary & Sharing",
+                            "Redaction Sandbox & Push",
+                            color = if (selectedTab == 1) UnveilCyan else UnveilLight,
                             fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 14.sp
                         )
@@ -193,16 +248,39 @@ fun AIInsightsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .padding(horizontal = 4.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (sandboxAudit.crisisDetected && sandboxAudit.crisisSupportBanner != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = SanctuaryColors.TerracottaWash),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SanctuaryColors.TerracottaAlert.copy(alpha = 0.45f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "You Are Not Alone — 24/7 Confidential Support",
+                                color = SanctuaryColors.TerracottaAlert,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                sandboxAudit.crisisSupportBanner,
+                                color = UnveilInk,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                }
 
                 // A. Health Overview & Timeline Intelligence Summary Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = UnveilCard),
                     shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, UnveilCyan.copy(alpha = 0.35f))
+                    border = BorderStroke(1.dp, UnveilBorder)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -212,7 +290,7 @@ fun AIInsightsScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
-                                    color = UnveilCyan.copy(alpha = 0.15f),
+                                    color = SanctuaryColors.MintWash,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(
@@ -228,9 +306,9 @@ fun AIInsightsScreen(
                                 Column {
                                     Text(
                                         text = "Timeline Intelligence",
-                                        color = Color.White,
+                                        color = UnveilInk,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        fontSize = 15.sp
                                     )
                                     Text(
                                         text = "Evidence Strength: ${result.evidenceStrengthLabel}",
@@ -243,7 +321,7 @@ fun AIInsightsScreen(
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = UnveilBorder)
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
@@ -252,11 +330,11 @@ fun AIInsightsScreen(
                         ) {
                             Column {
                                 Text("FIRST REPORTED", color = UnveilLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text(result.firstReportedDate, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(result.firstReportedDate, color = UnveilInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("MOST RECENT", color = UnveilLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Text(result.mostRecentReportedDate, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(result.mostRecentReportedDate, color = UnveilInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -268,17 +346,17 @@ fun AIInsightsScreen(
                         ) {
                             OverviewMetricBadge("Observations", "${structuredObservations.size}", UnveilCyan)
                             OverviewMetricBadge("Patterns", "${structuredPatterns.size}", UnveilGreen)
-                            OverviewMetricBadge("Evidence Items", "${result.approvedEntriesCount + result.approvedHealthRecordsCount}", Color(0xFFFFB74D))
+                            OverviewMetricBadge("Evidence Items", "${result.approvedEntriesCount + result.approvedHealthRecordsCount}", UnveilAmber)
                         }
                     }
                 }
 
                 if (selectedTab == 0) {
 
-                    // B. Patient Observations Section (Clubbed by category with expandable evidence tracking)
+                    // B. Patient Observations Section
                     SectionHeader("Patient Observations & Evidence", "Expandable evidence cards with supporting records", Icons.Default.Info, UnveilCyan)
                     if (structuredObservations.isEmpty()) {
-                        EmptySectionCard("No approved observations found. Submit journal entries or health records to populate evidence.")
+                        EmptySectionCard("No approved observations found. Approve journal entries or health records to populate evidence.")
                     } else {
                         val groupedObservations = structuredObservations.groupBy { it.category }
                         groupedObservations.forEach { (category, items) ->
@@ -304,6 +382,9 @@ fun AIInsightsScreen(
 
                     // D. Changes Over Time Section
                     SectionHeader("Changes Over Time", "Chronological trends & intensity trajectories", Icons.Default.Timeline, UnveilCyan)
+                    if (approvedJournalEntries.isNotEmpty()) {
+                        SomaticTimelineChartCard(approvedEntries = approvedJournalEntries)
+                    }
                     if (structuredTrends.isEmpty()) {
                         EmptySectionCard("Insufficient chronological entries for time-series trend analysis.")
                     } else {
@@ -313,7 +394,7 @@ fun AIInsightsScreen(
                     }
 
                     // E. Possible Associations Section
-                    SectionHeader("Possible Associations", "Non-causal co-occurrence timing requiring professional review", Icons.Default.Lightbulb, Color(0xFFFFB74D))
+                    SectionHeader("Possible Associations", "Non-causal co-occurrence timing requiring professional review", Icons.Default.Lightbulb, UnveilAmber)
                     if (structuredAssociations.isEmpty()) {
                         EmptySectionCard("No timing coincidences or domain overlaps detected.")
                     } else {
@@ -323,14 +404,15 @@ fun AIInsightsScreen(
                     }
 
                     // F. Missing Information Section
-                    SectionHeader("Missing Information & Checklist", "Areas requiring additional details or tracking", Icons.Default.Checklist, Color(0xFFE57373))
+                    SectionHeader("Missing Information & Checklist", "Areas requiring additional details or tracking", Icons.Default.Checklist, UnveilRed)
                     if (structuredMissingInfo.isEmpty()) {
                         EmptySectionCard("No missing information alerts.")
                     } else {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = UnveilCard),
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, UnveilBorder)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 structuredMissingInfo.forEach { missing ->
@@ -343,13 +425,13 @@ fun AIInsightsScreen(
                                         Icon(
                                             imageVector = Icons.Default.RadioButtonUnchecked,
                                             contentDescription = null,
-                                            tint = Color(0xFFE57373),
+                                            tint = UnveilRed,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
                                             text = missing.item,
-                                            color = Color.White,
+                                            color = UnveilInk,
                                             fontSize = 13.sp,
                                             lineHeight = 18.sp
                                         )
@@ -363,12 +445,13 @@ fun AIInsightsScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = UnveilCard),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, UnveilBorder)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
                                     text = "Your Patient Feedback Log (${feedbackList.size})",
-                                    color = Color.White,
+                                    color = UnveilInk,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )
@@ -386,11 +469,112 @@ fun AIInsightsScreen(
                     }
 
                 } else {
-                    // G. Doctor Consultation Summary & Sharing Tab
+                    // G. Redaction Sandbox & Doctor Summary Tab
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = UnveilCard),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, UnveilCyan.copy(alpha = 0.28f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Redaction Sandbox Preview",
+                                        color = UnveilInk,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp
+                                    )
+                                    Text(
+                                        "Choose how strongly your narrative is masked before pushing to Clinic QR.",
+                                        color = UnveilLight,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                SanctuaryPillBadge(
+                                    text = "Level ${selectedShieldLevel.level}",
+                                    containerColor = SanctuaryColors.MintWash,
+                                    contentColor = UnveilCyan
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MaskingShieldLevel.entries.forEach { level ->
+                                    FilterChip(
+                                        selected = selectedShieldLevel == level,
+                                        onClick = { selectedShieldLevel = level },
+                                        label = { Text("L${level.level}", fontWeight = FontWeight.SemiBold) },
+                                        colors = sanctuaryFilterChipColors(UnveilCyan)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                selectedShieldLevel.description,
+                                color = UnveilLight,
+                                fontSize = 12.sp
+                            )
+
+                            Surface(
+                                color = SanctuaryColors.SecondaryFoam,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, UnveilBorder)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "MASKED CLINIC BRIEF PREVIEW",
+                                            color = UnveilCyan,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp
+                                        )
+                                        Text(
+                                            "${sandboxAudit.redactedTokenCount} PII tokens scrubbed",
+                                            color = UnveilGreen,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        sandboxAudit.sanitizedBriefing.maskedClinicalContext,
+                                        color = UnveilInk,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp
+                                    )
+                                    if (sandboxAudit.sanitizedBriefing.suspectedBiologicalLinks.isNotEmpty()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        sandboxAudit.sanitizedBriefing.suspectedBiologicalLinks.take(3).forEach { link ->
+                                            Text(
+                                                "• $link",
+                                                color = UnveilLight,
+                                                fontSize = 12.sp,
+                                                lineHeight = 17.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = UnveilCard),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, UnveilBorder)
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Row(
@@ -401,12 +585,12 @@ fun AIInsightsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Consultation Summary",
-                                        color = Color.White,
+                                        color = UnveilInk,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 18.sp
                                     )
                                     Text(
-                                        text = if (isApprovedForDoctorSharing) "✓ Approved for Doctor Sharing" else "Pending review & approval",
+                                        text = if (isApprovedForDoctorSharing) "Approved for Clinic BLE Push" else "Pending patient review & approval",
                                         color = if (isApprovedForDoctorSharing) UnveilGreen else UnveilCyan,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
@@ -416,13 +600,14 @@ fun AIInsightsScreen(
                                 Button(
                                     onClick = { showApprovalDialog = true },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isApprovedForDoctorSharing) UnveilGreen else UnveilCyan
+                                        containerColor = if (isApprovedForDoctorSharing) UnveilGreen else UnveilCyan,
+                                        contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text(
                                         text = if (isApprovedForDoctorSharing) "Approved" else "Approve",
-                                        color = UnveilNavy,
+                                        color = Color.White,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
@@ -430,13 +615,13 @@ fun AIInsightsScreen(
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                            HorizontalDivider(color = UnveilBorder)
                             Spacer(modifier = Modifier.height(14.dp))
 
                             SummarySectionTitle("1. Primary Concern & Observations")
-                            Text("• Primary Concern: \"$mainConcern\"", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+                            Text("• Primary Concern: \"$mainConcern\"", color = UnveilInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
                             structuredObservations.take(4).forEach { obs ->
-                                Text("• ${obs.title}: ${obs.description}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+                                Text("• ${obs.title}: ${obs.description}", color = UnveilInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
@@ -445,15 +630,15 @@ fun AIInsightsScreen(
                                 Text("• No recurring patterns noted.", color = UnveilLight, fontSize = 13.sp)
                             } else {
                                 structuredPatterns.forEach { pattern ->
-                                    Text("• ${pattern.title}: ${pattern.description}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+                                    Text("• ${pattern.title}: ${pattern.description}", color = UnveilInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
                             SummarySectionTitle("3. Changes Over Time & Timeline")
-                            Text("• Timeline span: ${result.firstReportedDate} to ${result.mostRecentReportedDate}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+                            Text("• Timeline span: ${result.firstReportedDate} to ${result.mostRecentReportedDate}", color = UnveilInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
                             structuredTrends.forEach { trend ->
-                                Text("• ${trend.title}: ${trend.description}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
+                                Text("• ${trend.title}: ${trend.description}", color = UnveilInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 2.dp))
                             }
                         }
                     }
@@ -462,7 +647,8 @@ fun AIInsightsScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = UnveilCard),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, UnveilBorder)
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Row(
@@ -472,7 +658,7 @@ fun AIInsightsScreen(
                             ) {
                                 Text(
                                     text = "Questions for Your Doctor",
-                                    color = Color.White,
+                                    color = UnveilInk,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp
                                 )
@@ -505,11 +691,7 @@ fun AIInsightsScreen(
                                                 value = editingQuestionText,
                                                 onValueChange = { editingQuestionText = it },
                                                 modifier = Modifier.weight(1f),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedTextColor = Color.White,
-                                                    unfocusedTextColor = Color.White,
-                                                    focusedBorderColor = UnveilCyan
-                                                )
+                                                colors = sanctuaryTextFieldColors(containerColor = UnveilCard)
                                             )
                                             IconButton(onClick = {
                                                 if (editingQuestionText.isNotBlank()) {
@@ -522,7 +704,7 @@ fun AIInsightsScreen(
                                         } else {
                                             Text(
                                                 text = "${index + 1}. $question",
-                                                color = Color.White,
+                                                color = UnveilInk,
                                                 fontSize = 13.sp,
                                                 modifier = Modifier.weight(1f),
                                                 lineHeight = 18.sp
@@ -537,7 +719,7 @@ fun AIInsightsScreen(
                                                 IconButton(onClick = {
                                                     doctorQuestions.removeAt(index)
                                                 }, modifier = Modifier.size(32.dp)) {
-                                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFE57373), modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = UnveilRed, modifier = Modifier.size(16.dp))
                                                 }
                                             }
                                         }
@@ -554,15 +736,10 @@ fun AIInsightsScreen(
                                 OutlinedTextField(
                                     value = newQuestionText,
                                     onValueChange = { newQuestionText = it },
-                                    placeholder = { Text("Add custom question for doctor...", color = UnveilLight.copy(alpha = 0.5f)) },
+                                    placeholder = { Text("Add custom question for doctor...", color = UnveilLight.copy(alpha = 0.7f)) },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedBorderColor = UnveilCyan,
-                                        unfocusedBorderColor = UnveilLight.copy(alpha = 0.3f)
-                                    )
+                                    colors = sanctuaryTextFieldColors(containerColor = UnveilNavy)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
@@ -572,10 +749,10 @@ fun AIInsightsScreen(
                                             newQuestionText = ""
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan),
+                                    colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan, contentColor = Color.White),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Add", tint = UnveilNavy)
+                                    Icon(Icons.Default.Add, contentDescription = "Add", tint = Color.White)
                                 }
                             }
                         }
@@ -585,12 +762,13 @@ fun AIInsightsScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = UnveilCard),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, UnveilBorder)
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Text(
                                 text = "Patient Notes & Context",
-                                color = Color.White,
+                                color = UnveilInk,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp
                             )
@@ -606,16 +784,11 @@ fun AIInsightsScreen(
                             OutlinedTextField(
                                 value = patientNotes,
                                 onValueChange = { patientNotes = it },
-                                placeholder = { Text("e.g. Bring lab report printout...", color = UnveilLight.copy(alpha = 0.5f)) },
+                                placeholder = { Text("e.g. Bring lab report printout...", color = UnveilLight.copy(alpha = 0.7f)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 minLines = 3,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = UnveilCyan,
-                                    unfocusedBorderColor = UnveilLight.copy(alpha = 0.4f)
-                                )
+                                colors = sanctuaryTextFieldColors(containerColor = UnveilNavy)
                             )
                         }
                     }
@@ -628,14 +801,14 @@ fun AIInsightsScreen(
                             copiedToClipboard = true
                         },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan),
+                        colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan, contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = UnveilNavy)
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (copiedToClipboard) "Summary Copied Successfully!" else "Copy Consultation Summary",
-                            color = UnveilNavy,
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -644,9 +817,9 @@ fun AIInsightsScreen(
                 // Safety Notice
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1B36)),
+                    colors = CardDefaults.cardColors(containerColor = SanctuaryColors.MintWash),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                    border = BorderStroke(1.dp, UnveilGreen.copy(alpha = 0.3f))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -662,14 +835,14 @@ fun AIInsightsScreen(
                         Column {
                             Text(
                                 text = "Health Notice & Evidence Guarantee",
-                                color = UnveilGreen,
+                                color = UnveilCyan,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "Every insight in Unveil is grounded in patient-approved records with verifiable evidence counts and observation dates. Unveil does NOT provide medical diagnoses or prescriptions.",
-                                color = UnveilLight,
+                                color = UnveilInk,
                                 fontSize = 11.sp,
                                 lineHeight = 16.sp
                             )
@@ -682,24 +855,23 @@ fun AIInsightsScreen(
         }
     }
 
-    // AI Feedback Dialog with FeedbackRating options
     if (showFeedbackDialog) {
         AlertDialog(
             onDismissRequest = { showFeedbackDialog = false },
             containerColor = UnveilCard,
-            title = { Text(text = "Patient Feedback & Correction", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text(text = "Patient Feedback & Correction", color = UnveilInk, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(text = "Selected Insight:\n\"$selectedInsightForFeedback\"", color = UnveilLight, fontSize = 13.sp)
-                    Text(text = "Select feedback category:", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "Select feedback category:", color = UnveilInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
 
-                    // Rating selection buttons
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FeedbackRating.entries.forEach { rating ->
                             FilterChip(
                                 selected = selectedRating == rating,
                                 onClick = { selectedRating = rating },
-                                label = { Text(rating.name.replace("_", " "), fontSize = 10.sp) }
+                                label = { Text(rating.name.replace("_", " "), fontSize = 10.sp) },
+                                colors = sanctuaryFilterChipColors(UnveilCyan)
                             )
                         }
                     }
@@ -707,9 +879,9 @@ fun AIInsightsScreen(
                     OutlinedTextField(
                         value = feedbackNote,
                         onValueChange = { feedbackNote = it },
-                        placeholder = { Text("Optional correction or note (journal entries are never modified)...", color = UnveilLight.copy(alpha = 0.5f)) },
+                        placeholder = { Text("Optional correction or note (journal entries are never modified)...", color = UnveilLight.copy(alpha = 0.7f)) },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = UnveilCyan)
+                        colors = sanctuaryTextFieldColors(containerColor = UnveilNavy)
                     )
                 }
             },
@@ -720,9 +892,9 @@ fun AIInsightsScreen(
                         showFeedbackDialog = false
                         feedbackNote = ""
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = UnveilGreen)
+                    colors = ButtonDefaults.buttonColors(containerColor = UnveilGreen, contentColor = Color.White)
                 ) {
-                    Text("Submit Feedback", color = UnveilNavy, fontWeight = FontWeight.Bold)
+                    Text("Submit Feedback", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -731,15 +903,14 @@ fun AIInsightsScreen(
         )
     }
 
-    // Doctor Sharing Approval Dialog
     if (showApprovalDialog) {
         AlertDialog(
             onDismissRequest = { showApprovalDialog = false },
             containerColor = UnveilCard,
-            title = { Text(text = "Approve Consultation Summary", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text(text = "Approve Masked Brief", color = UnveilInk, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "By approving this summary, you certify that you have reviewed the contents and authorize sharing them with your doctor during an active session. Original journal records remain private under your control.",
+                    text = "By approving at ${selectedShieldLevel.shortTitle}, you authorize preparing this redacted packet for your manual Clinic QR push. Original personal diary entries remain strictly locked.",
                     color = UnveilLight,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
@@ -751,9 +922,9 @@ fun AIInsightsScreen(
                         isApprovedForDoctorSharing = true
                         showApprovalDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = UnveilGreen)
+                    colors = ButtonDefaults.buttonColors(containerColor = UnveilGreen, contentColor = Color.White)
                 ) {
-                    Text("Confirm & Approve", color = UnveilNavy, fontWeight = FontWeight.Bold)
+                    Text("Confirm & Approve", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -762,34 +933,35 @@ fun AIInsightsScreen(
         )
     }
 
-    // Previous Summary Review Dialog
     if (showPreviousSummaryDialog) {
         AlertDialog(
             onDismissRequest = { showPreviousSummaryDialog = false },
             containerColor = UnveilCard,
-            title = { Text(text = "Review Analysis History", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text(text = "Review Analysis History", color = UnveilInk, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(text = "Current Analysis Generated At:\n${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(result.generatedAt))}", color = UnveilLight, fontSize = 13.sp)
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                    HorizontalDivider(color = UnveilBorder)
                     Text(text = "Evidence Strength: ${result.evidenceStrengthLabel}", color = UnveilGreen, fontSize = 13.sp)
-                    Text(text = "Previous saved analysis comparisons are maintained securely on-device.", color = UnveilLight, fontSize = 12.sp)
+                    Text(text = "Previous saved analysis comparisons stay encrypted strictly on-device.", color = UnveilLight, fontSize = 12.sp)
                 }
             },
             confirmButton = {
-                Button(onClick = { showPreviousSummaryDialog = false }) {
+                Button(
+                    onClick = { showPreviousSummaryDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = UnveilCyan, contentColor = Color.White)
+                ) {
                     Text("Close")
                 }
             }
         )
     }
 
-    // Remove Analysis Confirmation Dialog
     if (showRemoveConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showRemoveConfirmDialog = false },
             containerColor = UnveilCard,
-            title = { Text(text = "Remove Generated Analysis?", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text(text = "Remove Generated Analysis?", color = UnveilInk, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     text = "This will remove the current AI analysis results. Your original patient records, profile, and journal entries will be fully preserved.",
@@ -804,7 +976,7 @@ fun AIInsightsScreen(
                         showRemoveConfirmDialog = false
                         isDismissed = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE57373))
+                    colors = ButtonDefaults.buttonColors(containerColor = UnveilRed, contentColor = Color.White)
                 ) {
                     Text("Remove Analysis", color = Color.White, fontWeight = FontWeight.Bold)
                 }
@@ -819,12 +991,12 @@ fun AIInsightsScreen(
 @Composable
 private fun SectionHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-        Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
+        Surface(color = accent.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
             Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.padding(6.dp).size(20.dp))
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column {
-            Text(text = title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(text = title, color = UnveilInk, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(text = subtitle, color = UnveilLight, fontSize = 11.sp)
         }
     }
@@ -832,14 +1004,23 @@ private fun SectionHeader(title: String, subtitle: String, icon: androidx.compos
 
 @Composable
 private fun EmptySectionCard(message: String) {
-    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = UnveilCard), shape = RoundedCornerShape(14.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = UnveilCard),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, UnveilBorder)
+    ) {
         Text(text = message, color = UnveilLight, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
     }
 }
 
 @Composable
 private fun OverviewMetricBadge(label: String, value: String, color: Color) {
-    Surface(color = color.copy(alpha = 0.12f), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, color.copy(alpha = 0.3f))) {
+    Surface(
+        color = color.copy(alpha = 0.1f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.25f))
+    ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(text = value, color = color, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(text = label, color = UnveilLight, fontSize = 11.sp)
@@ -855,7 +1036,7 @@ private fun GroupedObservationCard(category: String, items: List<StructuredObser
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = UnveilCard),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, UnveilCyan.copy(alpha = 0.25f))
+        border = BorderStroke(1.dp, UnveilBorder)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -864,14 +1045,14 @@ private fun GroupedObservationCard(category: String, items: List<StructuredObser
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = UnveilCyan.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                    Surface(color = SanctuaryColors.MintWash, shape = RoundedCornerShape(6.dp)) {
                         Text(text = category, color = UnveilCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = "${items.size} evidence item(s)", color = UnveilLight, fontSize = 12.sp)
                 }
                 TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
-                    Text(text = if (expanded) "Collapse ▲" else "Expand ▼", color = UnveilCyan, fontSize = 11.sp)
+                    Text(text = if (expanded) "Collapse" else "Expand", color = UnveilCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -880,7 +1061,7 @@ private fun GroupedObservationCard(category: String, items: List<StructuredObser
                     items.forEachIndexed { index, obs ->
                         if (index > 0) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                            HorizontalDivider(color = UnveilBorder)
                             Spacer(modifier = Modifier.height(10.dp))
                         }
                         Column {
@@ -890,12 +1071,12 @@ private fun GroupedObservationCard(category: String, items: List<StructuredObser
                                 verticalAlignment = Alignment.Top
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = obs.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(text = obs.title, color = UnveilInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(text = obs.description, color = UnveilLight, fontSize = 13.sp, lineHeight = 18.sp)
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(color = UnveilGreen.copy(alpha = 0.12f), shape = RoundedCornerShape(4.dp)) {
+                                        Surface(color = SanctuaryColors.MintWash, shape = RoundedCornerShape(4.dp)) {
                                             Text(text = "Evidence: ${obs.evidenceCount} record(s)", color = UnveilGreen, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                         }
                                         Text(text = "Source: ${obs.source}", color = UnveilLight, fontSize = 10.sp)
@@ -906,7 +1087,7 @@ private fun GroupedObservationCard(category: String, items: List<StructuredObser
                                     contentPadding = PaddingValues(0.dp),
                                     modifier = Modifier.height(24.dp)
                                 ) {
-                                    Text(text = "Rate 💬", color = UnveilCyan, fontSize = 11.sp)
+                                    Text(text = "Rate", color = UnveilCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -923,7 +1104,7 @@ private fun RecurringPatternCard(pattern: StructuredRecurringPattern, onRate: (S
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = UnveilCard),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, UnveilGreen.copy(alpha = 0.25f))
+        border = BorderStroke(1.dp, UnveilBorder)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -931,14 +1112,14 @@ private fun RecurringPatternCard(pattern: StructuredRecurringPattern, onRate: (S
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(color = UnveilGreen.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
+                Surface(color = SanctuaryColors.MintWash, shape = RoundedCornerShape(6.dp)) {
                     Text(text = pattern.evidenceStrength, color = UnveilGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
                 Text(text = "${pattern.supportingObservationsCount} supporting entries", color = UnveilLight, fontSize = 11.sp)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            Text(text = pattern.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(text = pattern.title, color = UnveilInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = pattern.description, color = UnveilLight, fontSize = 13.sp, lineHeight = 18.sp)
 
@@ -948,7 +1129,7 @@ private fun RecurringPatternCard(pattern: StructuredRecurringPattern, onRate: (S
                 horizontalArrangement = Arrangement.End
             ) {
                 TextButton(onClick = { onRate("${pattern.title}: ${pattern.description}") }, contentPadding = PaddingValues(0.dp)) {
-                    Text(text = "Rate 💬", color = UnveilCyan, fontSize = 11.sp)
+                    Text(text = "Rate", color = UnveilCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -960,7 +1141,8 @@ private fun TrendCard(trend: StructuredTrend) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = UnveilCard),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, UnveilBorder)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -971,14 +1153,14 @@ private fun TrendCard(trend: StructuredTrend) {
                     TrendType.UNKNOWN -> Icons.Default.Timeline
                 }
                 val tint = when (trend.trendType) {
-                    TrendType.INCREASING -> Color(0xFFFFB74D)
+                    TrendType.INCREASING -> UnveilAmber
                     TrendType.DECREASING -> UnveilGreen
                     TrendType.STABLE -> UnveilCyan
                     TrendType.UNKNOWN -> UnveilLight
                 }
                 Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(text = trend.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(text = trend.title, color = UnveilInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -987,7 +1169,7 @@ private fun TrendCard(trend: StructuredTrend) {
             if (trend.intensityValue != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(text = "Intensity Indicator: ${trend.intensityValue}/10", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "Intensity Indicator: ${trend.intensityValue}/10", color = UnveilInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.width(12.dp))
                     LinearProgressIndicator(
                         progress = { (trend.intensityValue / 10f).coerceIn(0f, 1f) },
@@ -1007,19 +1189,19 @@ private fun AssociationCard(assoc: StructuredAssociation) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = UnveilCard),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.3f))
+        border = BorderStroke(1.dp, UnveilAmber.copy(alpha = 0.35f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(imageVector = Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFFB74D), modifier = Modifier.size(20.dp))
+                Icon(imageVector = Icons.Default.Warning, contentDescription = null, tint = UnveilAmber, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(text = assoc.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(text = assoc.title, color = UnveilInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(text = assoc.description, color = UnveilLight, fontSize = 13.sp, lineHeight = 18.sp)
             Spacer(modifier = Modifier.height(8.dp))
-            Surface(color = Color(0xFFFFB74D).copy(alpha = 0.1f), shape = RoundedCornerShape(8.dp)) {
-                Text(text = assoc.cautionNote, color = Color(0xFFFFB74D), fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(10.dp))
+            Surface(color = SanctuaryColors.CaramelWash, shape = RoundedCornerShape(8.dp)) {
+                Text(text = assoc.cautionNote, color = UnveilAmber, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(10.dp))
             }
         }
     }

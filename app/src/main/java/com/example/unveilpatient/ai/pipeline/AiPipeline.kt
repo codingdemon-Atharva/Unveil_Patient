@@ -1,10 +1,12 @@
 package com.example.unveilpatient.ai.pipeline
 
 import android.content.Context
+import com.example.unveilpatient.ai.analysis.LongitudinalCorrelator
 import com.example.unveilpatient.ai.model.AiAnalysisResult
 import com.example.unveilpatient.ai.preprocessing.PatientDataPreprocessor
 import com.example.unveilpatient.ai.provider.OnDeviceAiProvider
 import com.example.unveilpatient.ai.provider.PatientAIProvider
+import com.example.unveilpatient.ai.safety.ClinicalSafetyFirewall
 import com.example.unveilpatient.data.local.HealthRecordEntity
 import com.example.unveilpatient.data.local.JournalEntryEntity
 import com.example.unveilpatient.data.local.PatientEntity
@@ -14,46 +16,73 @@ class AiPipeline(context: Context) {
     private val aiProvider: PatientAIProvider = OnDeviceAiProvider(context)
 
     /**
-     * Executes the modular AI analysis pipeline:
-     * 1. Data permission filtering (explicitly approved entries & records via includeInAiAnalysis)
-     * 2. Preprocessing
-     * 3. Provider availability & initialization (LiteRT-LM with fallback)
-     * 4. Model inference & feature extraction
-     * 5. Result validation & safety checks
+     * Executes the hardened on-device AI ensemble:
+     * 1. Explicit consent gate (`includeInAiAnalysis == true` only)
+     * 2. Preprocessing & longitudinal correlation (Model B)
+     * 3. On-device NPU/CPU inference initialization (Model C)
+     * 4. Clinical safety, PII firewall & crisis helpline check (Model D1)
      */
     suspend fun executeAnalysis(
         patient: PatientEntity,
         allJournalEntries: List<JournalEntryEntity>,
         allHealthRecords: List<HealthRecordEntity>
     ): AiAnalysisResult {
-        // 1. Data Permission Management: Filter only explicitly approved records
         val approvedEntries = allJournalEntries.filter { it.includeInAiAnalysis }
         val approvedRecords = allHealthRecords.filter { it.includeInAiAnalysis }
 
-        // 2. Data Preprocessing
         val preparedData = PatientDataPreprocessor.prepare(
             patient = patient,
             approvedEntries = approvedEntries,
             approvedHealthRecords = approvedRecords
         )
 
-        // 3. Initialize AI Provider
         aiProvider.initialize { _ -> }
 
-        // 4. Execute Analysis via AI Provider
         val rawResult = aiProvider.analyzePatientData(
             preparedData = preparedData,
             totalJournalCount = allJournalEntries.size,
             totalRecordsCount = allHealthRecords.size
         )
 
-        // 5. Result Validation & Safety Rules
-        val validatedObservations = validateObservations(rawResult.observations)
-        val validatedPatterns = validatePatterns(rawResult.recurringPatterns)
+        val correlationReport = LongitudinalCorrelator.correlate(
+            patient = patient,
+            healthIssues = emptyList(),
+            approvedJournals = approvedEntries,
+            approvedRecords = approvedRecords
+        )
+
+        val mergedAssociations = (correlationReport.biologicalLinks + rawResult.possibleAssociations)
+            .distinct()
+            .map { ClinicalSafetyFirewall.redactPii(it, patient.name, patient.location).first }
+
+        val validatedObservations = validateObservations(rawResult.observations).map {
+            ClinicalSafetyFirewall.redactPii(it, patient.name, patient.location).first
+        }
+
+        val validatedPatterns = validatePatterns(rawResult.recurringPatterns + correlationReport.traumaFlags)
+            .distinct()
+            .map { ClinicalSafetyFirewall.redactPii(it, patient.name, patient.location).first }
+
+        val crisisHit = ClinicalSafetyFirewall.detectCrisisLanguage(
+            listOf(patient.mainConcern) +
+                approvedEntries.map { "${it.title} ${it.description}" } +
+                approvedRecords.map { "${it.title} ${it.notes}" }
+        )
+
+        val uncertaintiesWithCrisis = buildList {
+            if (crisisHit) {
+                add(
+                    "SUPPORT RESOURCE: You are not alone. Free confidential help is available immediately — Tele-MANAS (India): 14416 / 1800-891-4416, Kirana: 1800-599-0019, or emergency 112."
+                )
+            }
+            addAll(rawResult.uncertainties)
+        }
 
         return rawResult.copy(
             observations = validatedObservations,
             recurringPatterns = validatedPatterns,
+            possibleAssociations = mergedAssociations,
+            uncertainties = uncertaintiesWithCrisis,
             confidenceIndicator = calculateConfidence(approvedEntries.size, approvedRecords.size)
         )
     }

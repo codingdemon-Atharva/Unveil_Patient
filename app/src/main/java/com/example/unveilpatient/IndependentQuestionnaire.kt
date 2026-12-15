@@ -23,12 +23,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.sanctuaryFilterChipColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 
-private val IndependentNavy = Color(0xFF061535)
-private val IndependentCyan = Color(0xFF19C8E8)
-private val IndependentGreen = Color(0xFF50E6B0)
-private val IndependentLight = Color(0xFFB8C9DD)
-private val IndependentCard = Color(0xFF102647)
+private val IndependentNavy = SanctuaryColors.WarmCupCream
+private val IndependentCyan = SanctuaryColors.SirenForestGreen
+private val IndependentGreen = SanctuaryColors.MatchaSage
+private val IndependentLight = SanctuaryColors.MochaMuted
+private val IndependentCard = SanctuaryColors.OatMilkWhite
+private val IndependentInk = SanctuaryColors.EspressoInk
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,17 +108,29 @@ fun IndependentQuestionnaireScreen(
     Column(
         modifier = Modifier.fillMaxSize()
             .background(IndependentNavy)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = IndependentInk)
         }
-        Text("Independent Questionnaire", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Text("A more detailed profile. Take your time and skip anything you do not wish to answer.", color = IndependentLight, fontSize = 14.sp)
+        Text("Independent Intake", color = IndependentInk, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text("A deeper private profile. Take your time and skip anything you do not wish to answer.", color = IndependentLight, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
-        Surface(color = IndependentGreen.copy(alpha = .12f), shape = RoundedCornerShape(10.dp)) {
-            Text("Your answers stay private in your Unveil space. They are not automatically shared with a clinic or doctor.", color = IndependentGreen, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+        Surface(
+            color = SanctuaryColors.MintWash,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, IndependentCyan.copy(alpha = 0.25f))
+        ) {
+            Text(
+                "Your answers stay encrypted in your local Unveil vault. Doctors can never request or browse them.",
+                color = IndependentCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(12.dp)
+            )
         }
 
         IndependentSection("1. About You")
@@ -132,8 +148,8 @@ fun IndependentQuestionnaireScreen(
         IndependentMultiChoice("What do you experience?", listOf("Pain", "Burning", "Itching", "Swelling", "Numbness", "Tingling", "Weakness", "Fatigue", "Dizziness", "Breathlessness", "Nausea", "Mood changes", "Other"), symptoms, IndependentGreen)
         IndependentChoice("How long has this concern been present?", listOf("A few days", "1–2 weeks", "2–4 weeks", "1–3 months", "3–6 months", "6–12 months", "More than a year", "Comes and goes", "Not sure"), concernDuration) { concernDuration = it }
         IndependentChoice("How often does it occur?", listOf("Constantly", "Several times a day", "Daily", "A few times a week", "Occasionally", "Only in specific situations", "Varies", "Not sure"), frequency) { frequency = it }
-        Text("How intense is it usually?  ${severity.toInt()} / 10", color = Color.White, fontWeight = FontWeight.SemiBold)
-        Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = IndependentCyan, activeTrackColor = IndependentCyan))
+        Text("How intense is it usually?  ${severity.toInt()} / 10", color = IndependentInk, fontWeight = FontWeight.SemiBold)
+        Slider(value = severity, onValueChange = { severity = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = IndependentCyan, activeTrackColor = IndependentCyan, inactiveTrackColor = SanctuaryColors.ParchmentBorder))
         IndependentField("What seems to trigger or worsen it?", triggers, { triggers = it }, "Activities, food, time, weather, situations…", multiline = true)
         IndependentField("What makes it better or gives relief?", relievingFactors, { relievingFactors = it }, "Rest, movement, warmth, food, medicines…", multiline = true)
         IndependentChoice("How much does it affect your daily life?", listOf("Not at all", "A little", "Moderately", "A lot", "Prevents normal activities", "Varies"), impact) { impact = it }
@@ -166,8 +182,8 @@ fun IndependentQuestionnaireScreen(
         IndependentChoice("Alcohol use", listOf("Never", "Previously used", "Occasionally", "Frequently", "Prefer not to say"), alcohol) { alcohol = it }
 
         IndependentSection("6. Emotional Wellbeing and Behaviour")
-        Text("How would you rate your current stress? ${stressLevel.toInt()} / 10", color = Color.White, fontWeight = FontWeight.SemiBold)
-        Slider(value = stressLevel, onValueChange = { stressLevel = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = IndependentGreen, activeTrackColor = IndependentGreen))
+        Text("How would you rate your current stress? ${stressLevel.toInt()} / 10", color = IndependentInk, fontWeight = FontWeight.SemiBold)
+        Slider(value = stressLevel, onValueChange = { stressLevel = it }, valueRange = 0f..10f, steps = 9, colors = SliderDefaults.colors(thumbColor = IndependentGreen, activeTrackColor = IndependentGreen, inactiveTrackColor = SanctuaryColors.ParchmentBorder))
         IndependentMultiChoice("Which feelings have you experienced recently?", listOf("Calm", "Happy", "Sad", "Worried", "Anxious", "Irritable", "Angry", "Overwhelmed", "Lonely", "Low motivation", "Restless", "Hopeful", "Other", "Prefer not to say"), emotions, IndependentGreen)
         IndependentField("What are the main sources of stress, if any?", stressSources, { stressSources = it }, "Work, studies, relationships, finances, health…", multiline = true)
         IndependentField("What helps you cope when things are difficult?", copingMethods, { copingMethods = it }, "People, activities, routines, practices…", multiline = true)
@@ -275,9 +291,14 @@ fun IndependentQuestionnaireScreen(
                 )
             },
             enabled = isValid,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = IndependentCyan, contentColor = IndependentNavy, disabledContainerColor = Color.Gray)
+            colors = ButtonDefaults.buttonColors(
+                containerColor = IndependentCyan,
+                contentColor = Color.White,
+                disabledContainerColor = SanctuaryColors.ParchmentBorder,
+                disabledContentColor = SanctuaryColors.MochaMuted
+            )
         ) {
             Text("Complete Registration", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.width(8.dp))
@@ -290,9 +311,9 @@ fun IndependentQuestionnaireScreen(
 
 @Composable
 private fun IndependentSection(title: String) {
-    Spacer(Modifier.height(25.dp))
-    Text(title, color = IndependentCyan, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(24.dp))
+    Text(title, color = IndependentCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
@@ -304,18 +325,18 @@ private fun IndependentField(
     multiline: Boolean = false,
     numeric: Boolean = false
 ) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 15.dp)) {
-        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        Text(label, color = IndependentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = { Text(placeholder, color = IndependentLight.copy(alpha = .65f)) },
+            placeholder = { Text(placeholder, color = IndependentLight.copy(alpha = .75f)) },
             modifier = Modifier.fillMaxWidth().then(if (multiline) Modifier.height(105.dp) else Modifier),
             singleLine = !multiline,
-            shape = RoundedCornerShape(11.dp),
+            shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = IndependentCyan, unfocusedBorderColor = IndependentLight.copy(alpha = .4f), cursorColor = IndependentCyan)
+            colors = sanctuaryTextFieldColors(containerColor = SanctuaryColors.OatMilkWhite)
         )
     }
 }
@@ -324,7 +345,7 @@ private fun IndependentField(
 @Composable
 private fun IndependentChoice(title: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = IndependentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEach { option ->
@@ -332,7 +353,7 @@ private fun IndependentChoice(title: String, options: List<String>, selected: St
                     selected = selected == option,
                     onClick = { onSelect(option) },
                     label = { Text(option) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = IndependentCyan, selectedLabelColor = IndependentNavy, labelColor = IndependentLight)
+                    colors = sanctuaryFilterChipColors(IndependentCyan)
                 )
             }
         }
@@ -343,7 +364,7 @@ private fun IndependentChoice(title: String, options: List<String>, selected: St
 @Composable
 private fun IndependentMultiChoice(title: String, options: List<String>, selected: List<String>, selectedColor: Color) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = IndependentInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text("Select all that apply", color = IndependentLight, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,7 +378,7 @@ private fun IndependentMultiChoice(title: String, options: List<String>, selecte
                         if (checked) mutable?.remove(option) else mutable?.add(option)
                     },
                     label = { Text(option) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = selectedColor, selectedLabelColor = IndependentNavy, labelColor = IndependentLight)
+                    colors = sanctuaryFilterChipColors(selectedColor)
                 )
             }
         }

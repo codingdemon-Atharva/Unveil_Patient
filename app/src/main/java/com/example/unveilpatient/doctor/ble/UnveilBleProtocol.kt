@@ -1,24 +1,18 @@
 package com.example.unveilpatient.doctor.ble
 
+import com.unveil.core.protocol.UnveilProtocolV2
 import java.util.UUID
 
+/**
+ * Maps Unveil BLE Protocol constants onto the canonical shared UnveilProtocolV2 definition
+ * so Patient and Doctor never drift on UUIDs or Patient-Owned Push opcodes.
+ */
 object UnveilBleProtocol {
-    // Exact shared Unveil BLE Protocol UUIDs
-    val SERVICE_UUID: UUID = UUID.fromString("8f7a1000-7d6b-4c3a-9e21-6b8f2a1c0001")
-    val CONTROL_CHARACTERISTIC_UUID: UUID = UUID.fromString("8f7a1001-7d6b-4c3a-9e21-6b8f2a1c0001")
-    val DATA_CHARACTERISTIC_UUID: UUID = UUID.fromString("8f7a1002-7d6b-4c3a-9e21-6b8f2a1c0001")
-    val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    val SERVICE_UUID: UUID = UnveilProtocolV2.SERVICE_UUID_V2
+    val CONTROL_CHARACTERISTIC_UUID: UUID = UnveilProtocolV2.CHAR_CONTROL_NOTIFY_UUID
+    val DATA_CHARACTERISTIC_UUID: UUID = UnveilProtocolV2.CHAR_DATA_STREAM_UUID
+    val CCCD_UUID: UUID = UnveilProtocolV2.CCCD_UUID
 
     const val LOCAL_DEVICE_NAME = "Unveil Patient"
-    const val PROTOCOL_VERSION = "UNVEIL_BLE_V1"
-
-    // Message opcodes
-    const val OP_INIT = "UNVEIL_INIT"
-    const val OP_AUTH_CHALLENGE = "UNVEIL_AUTH_CHALLENGE"
-    const val OP_AUTH_RESPONSE = "UNVEIL_AUTH_RESPONSE"
-    const val OP_SESSION_ESTABLISHED = "UNVEIL_SESSION_ESTABLISHED"
-    const val OP_CONSENT_REQUEST = "UNVEIL_CONSENT_REQUEST"
-    const val OP_DATA_TRANSFER = "UNVEIL_DATA_TRANSFER"
-    const val OP_ACK = "UNVEIL_ACK"
-    const val OP_ERROR = "UNVEIL_ERROR"
+    const val PROTOCOL_VERSION = "UNVEIL_BLE_V2"
 }

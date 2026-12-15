@@ -1,6 +1,7 @@
 package com.example.unveilpatient.data.security
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -11,7 +12,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Protects the random SQLCipher passphrase with a non-exportable Android Keystore key. */
+/**
+ * Protects the random SQLCipher 256-bit passphrase with a non-exportable Android Keystore key.
+ * Requests StrongBox HSM backing on Android 9+ flagships (e.g., iQOO 15/16) and gracefully
+ * falls back to standard TEE hardware Keystore if StrongBox is unavailable.
+ */
 object DatabaseKeyManager {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "unveil_database_wrapping_key"
@@ -54,18 +59,32 @@ object DatabaseKeyManager {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                return generateKey(useStrongBox = true)
+            } catch (_: Exception) {
+                // Device lacks StrongBox HSM; fall back to standard TEE AndroidKeyStore
+            }
+        }
+        return generateKey(useStrongBox = false)
+    }
+
+    private fun generateKey(useStrongBox: Boolean): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build()
+        val builder = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+
+        if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            builder.setIsStrongBoxBacked(true)
+        }
+
+        generator.init(builder.build())
         return generator.generateKey()
     }
 }

@@ -30,13 +30,20 @@ import com.example.unveilpatient.data.repository.HealthIssueRepository
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+import com.unveil.core.theme.SanctuaryColors
+import com.unveil.core.theme.sanctuaryFilterChipColors
+import com.unveil.core.theme.sanctuaryTextFieldColors
 
-private val Navy = Color(0xFF061535)
-private val DarkNavy = Color(0xFF030B20)
-private val Cyan = Color(0xFF19C8E8)
-private val Green = Color(0xFF50E6B0)
-private val LightText = Color(0xFFB8C9DD)
-private val CardColor = Color(0xFF102647)
+private val Navy = SanctuaryColors.WarmCupCream
+private val DarkNavy = SanctuaryColors.SecondaryFoam
+private val Cyan = SanctuaryColors.SirenForestGreen
+private val Green = SanctuaryColors.MatchaSage
+private val LightText = SanctuaryColors.MochaMuted
+private val CardColor = SanctuaryColors.OatMilkWhite
+private val InkText = SanctuaryColors.EspressoInk
+private val BorderCol = SanctuaryColors.ParchmentBorder
+private val ErrorRed = SanctuaryColors.TerracottaAlert
+private val CaramelCol = SanctuaryColors.CaramelWarmth
 
 val BODY_SYSTEMS_LIST = listOf(
     "Neurological", "Cardiovascular", "Respiratory", "Gastrointestinal",
@@ -83,8 +90,8 @@ fun HealthIssuesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(DarkNavy, Navy)))
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .background(Navy)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         // Top Bar
         Row(
@@ -92,11 +99,11 @@ fun HealthIssuesScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = InkText)
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("My Health Issues", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("My Health Issues", color = InkText, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text("Manage complaints & track symptoms", color = LightText, fontSize = 12.sp)
             }
             Button(
@@ -104,13 +111,13 @@ fun HealthIssuesScreen(
                     editingIssue = null
                     showAddEditDialog = true
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy),
+                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("+ Add New Issue", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("Add Issue", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -120,7 +127,7 @@ fun HealthIssuesScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search health issues or location...", color = LightText.copy(alpha = 0.6f)) },
+            placeholder = { Text("Search health issues or location...", color = LightText.copy(alpha = 0.7f)) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = Cyan) },
             trailingIcon = {
                 if (searchQuery.isNotBlank()) {
@@ -131,15 +138,7 @@ fun HealthIssuesScreen(
             },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Cyan,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                cursorColor = Cyan,
-                focusedContainerColor = CardColor,
-                unfocusedContainerColor = CardColor
-            ),
+            colors = sanctuaryTextFieldColors(containerColor = CardColor),
             singleLine = true
         )
 
@@ -184,11 +183,11 @@ fun HealthIssuesScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Healing, null, tint = LightText.copy(alpha = 0.5f), modifier = Modifier.size(54.dp))
+                    Icon(Icons.Default.Healing, null, tint = LightText.copy(alpha = 0.55f), modifier = Modifier.size(54.dp))
                     Spacer(Modifier.height(12.dp))
-                    Text("No health issues found", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("No health issues found", color = InkText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
-                    Text("Tap \"+ Add New Issue\" to record a health concern without repeating questionnaires.", color = LightText, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Text("Tap \"Add Issue\" to log a symptom timeline cleanly.", color = LightText, fontSize = 13.sp, textAlign = TextAlign.Center)
                 }
             }
         } else {
@@ -308,7 +307,7 @@ fun HealthIssuesScreen(
                             repository.deleteIssue(iss)
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF5350))
+                    colors = ButtonDefaults.textButtonColors(contentColor = ErrorRed)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
@@ -319,7 +318,7 @@ fun HealthIssuesScreen(
                 }
             },
             containerColor = CardColor,
-            titleContentColor = Color.White,
+            titleContentColor = InkText,
             textContentColor = LightText
         )
     }
@@ -338,8 +337,13 @@ fun HealthIssueItemCard(
 
     val statusColor = when (issue.status.lowercase()) {
         "active" -> Cyan
-        "recurring" -> Color(0xFFFFB74D)
+        "recurring" -> CaramelCol
         else -> Green
+    }
+    val statusBg = when (issue.status.lowercase()) {
+        "active" -> SanctuaryColors.MintWash
+        "recurring" -> SanctuaryColors.CaramelWash
+        else -> SanctuaryColors.MintWash
     }
 
     Card(
@@ -348,7 +352,7 @@ fun HealthIssueItemCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardColor),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+        border = BorderStroke(1.dp, BorderCol)
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(
@@ -357,7 +361,7 @@ fun HealthIssueItemCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.15f)
+                    color = statusBg
                 ) {
                     Text(
                         text = issue.status,
@@ -370,25 +374,25 @@ fun HealthIssueItemCard(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Cyan.copy(alpha = 0.12f)
+                    color = SanctuaryColors.SecondaryFoam
                 ) {
                     Text(
                         text = issue.bodySystem,
-                        color = Cyan,
+                        color = InkText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                Text("Intensity: ${issue.intensity}/10", color = if (issue.intensity >= 7) Color(0xFFEF5350) else Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Intensity: ${issue.intensity}/10", color = if (issue.intensity >= 7) ErrorRed else Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(10.dp))
 
             Text(
                 text = issue.title,
-                color = Color.White,
+                color = InkText,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -418,7 +422,7 @@ fun HealthIssueItemCard(
             }
 
             Spacer(Modifier.height(12.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(BorderCol))
             Spacer(Modifier.height(8.dp))
 
             Row(
@@ -431,7 +435,7 @@ fun HealthIssueItemCard(
                     Icon(Icons.Default.Edit, "Edit", tint = LightText, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Delete, "Delete", tint = Color(0xFFEF5350), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Delete, "Delete", tint = ErrorRed, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -486,7 +490,7 @@ fun AddEditHealthIssueDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (issue == null) "Add New Health Issue" else "Edit Health Issue", color = Color.White)
+            Text(if (issue == null) "Add New Health Issue" else "Edit Health Issue", color = InkText)
         },
         text = {
             Column(
@@ -531,7 +535,7 @@ fun AddEditHealthIssueDialog(
                         modifier = Modifier.background(CardColor)
                     ) {
                         BODY_SYSTEMS_LIST.forEach { sys ->
-                            DropdownMenuItem(text = { Text(sys, color = Color.White) }, onClick = { bodySystem = sys; expandedSystem = false })
+                            DropdownMenuItem(text = { Text(sys, color = InkText) }, onClick = { bodySystem = sys; expandedSystem = false })
                         }
                     }
                 }
@@ -555,7 +559,7 @@ fun AddEditHealthIssueDialog(
                         modifier = Modifier.background(CardColor)
                     ) {
                         DISCOMFORT_TYPES_LIST.forEach { type ->
-                            DropdownMenuItem(text = { Text(type, color = Color.White) }, onClick = { discomfortType = type; expandedDiscomfort = false })
+                            DropdownMenuItem(text = { Text(type, color = InkText) }, onClick = { discomfortType = type; expandedDiscomfort = false })
                         }
                     }
                 }
@@ -573,8 +577,8 @@ fun AddEditHealthIssueDialog(
                     onClick = { datePickerDialog.show() },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    border = BorderStroke(1.dp, BorderCol),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = InkText)
                 ) {
                     Icon(Icons.Default.DateRange, null, tint = Cyan)
                     Spacer(Modifier.width(8.dp))
@@ -600,7 +604,7 @@ fun AddEditHealthIssueDialog(
                         modifier = Modifier.background(CardColor)
                     ) {
                         FREQUENCIES_LIST.forEach { freq ->
-                            DropdownMenuItem(text = { Text(freq, color = Color.White) }, onClick = { frequency = freq; expandedFrequency = false })
+                            DropdownMenuItem(text = { Text(freq, color = InkText) }, onClick = { frequency = freq; expandedFrequency = false })
                         }
                     }
                 }
@@ -624,7 +628,7 @@ fun AddEditHealthIssueDialog(
                         modifier = Modifier.background(CardColor)
                     ) {
                         STATUSES_LIST.forEach { st ->
-                            DropdownMenuItem(text = { Text(st, color = Color.White) }, onClick = { status = st; expandedStatus = false })
+                            DropdownMenuItem(text = { Text(st, color = InkText) }, onClick = { status = st; expandedStatus = false })
                         }
                     }
                 }
@@ -632,14 +636,14 @@ fun AddEditHealthIssueDialog(
                 Column {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Intensity Rating", color = LightText, fontSize = 13.sp)
-                        Text("${intensity.toInt()} / 10", color = if (intensity.toInt() >= 7) Color(0xFFEF5350) else Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("${intensity.toInt()} / 10", color = if (intensity.toInt() >= 7) ErrorRed else Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Slider(
                         value = intensity,
                         onValueChange = { intensity = it },
                         valueRange = 0f..10f,
                         steps = 9,
-                        colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan, inactiveTrackColor = LightText.copy(alpha = 0.3f))
+                        colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan, inactiveTrackColor = BorderCol)
                     )
                 }
 
@@ -678,7 +682,7 @@ fun AddEditHealthIssueDialog(
                     }
                 },
                 enabled = title.isNotBlank() && description.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy)
+                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White)
             ) {
                 Text("Save Issue", fontWeight = FontWeight.Bold)
             }
@@ -707,16 +711,16 @@ fun HealthIssueDetailDialog(
         title = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = Cyan.copy(alpha = 0.15f)) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = SanctuaryColors.MintWash) {
                         Text(issue.status, color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Surface(shape = RoundedCornerShape(6.dp), color = Green.copy(alpha = 0.15f)) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = SanctuaryColors.SecondaryFoam) {
                         Text(issue.bodySystem, color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(issue.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(issue.title, color = InkText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -727,27 +731,27 @@ fun HealthIssueDetailDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("DESCRIPTION", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text(issue.description, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                Text(issue.description, color = InkText, fontSize = 14.sp, lineHeight = 20.sp)
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
                         Text("DISCOMFORT", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text(issue.discomfortType, color = Color.White, fontSize = 13.sp)
+                        Text(issue.discomfortType, color = InkText, fontSize = 13.sp)
                     }
                     Column {
                         Text("INTENSITY", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text("${issue.intensity} / 10", color = if (issue.intensity >= 7) Color(0xFFEF5350) else Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("${issue.intensity} / 10", color = if (issue.intensity >= 7) ErrorRed else Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
                         Text("LOCATION", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text(issue.bodyLocation.ifBlank { "Not specified" }, color = Color.White, fontSize = 13.sp)
+                        Text(issue.bodyLocation.ifBlank { "Not specified" }, color = InkText, fontSize = 13.sp)
                     }
                     Column {
                         Text("FREQUENCY", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                        Text(issue.frequency, color = Color.White, fontSize = 13.sp)
+                        Text(issue.frequency, color = InkText, fontSize = 13.sp)
                     }
                 }
 
@@ -759,14 +763,14 @@ fun HealthIssueDetailDialog(
                         Text("Improving factors: ${issue.improvingFactors}", color = Green, fontSize = 12.sp)
                     }
                     if (issue.worseningFactors.isNotBlank()) {
-                        Text("Worsening factors: ${issue.worseningFactors}", color = Color(0xFFEF5350), fontSize = 12.sp)
+                        Text("Worsening factors: ${issue.worseningFactors}", color = ErrorRed, fontSize = 12.sp)
                     }
                 }
 
                 if (issue.notes.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text("NOTES", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Text(issue.notes, color = Color.White, fontSize = 13.sp)
+                    Text(issue.notes, color = InkText, fontSize = 13.sp)
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -777,12 +781,7 @@ fun HealthIssueDetailDialog(
                             selected = issue.status.equals(st, ignoreCase = true),
                             onClick = { onStatusChange(st) },
                             label = { Text(st, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Cyan,
-                                selectedLabelColor = Navy,
-                                containerColor = DarkNavy,
-                                labelColor = LightText
-                            )
+                            colors = sanctuaryFilterChipColors(Cyan)
                         )
                     }
                 }
@@ -792,7 +791,7 @@ fun HealthIssueDetailDialog(
             Row {
                 TextButton(
                     onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF5350))
+                    colors = ButtonDefaults.textButtonColors(contentColor = ErrorRed)
                 ) {
                     Text("Delete", fontWeight = FontWeight.Bold)
                 }
@@ -802,28 +801,17 @@ fun HealthIssueDetailDialog(
                 }
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Navy)
+                    colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.White)
                 ) {
                     Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
         },
-        containerColor = CardCardColorIfNeeded
+        containerColor = CardColor
     )
 }
-
-private val CardCardColorIfNeeded = CardColor
 
 private fun DISCOMFORM_TYPES_DEFAULT() = DISCOMFORT_TYPES_LIST.first()
 
 @Composable
-private fun textFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Cyan,
-    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
-    focusedLabelColor = Cyan,
-    unfocusedLabelColor = LightText,
-    focusedContainerColor = CardColor,
-    unfocusedContainerColor = CardColor
-)
+private fun textFieldColors() = sanctuaryTextFieldColors(containerColor = DarkNavy)
