@@ -23,6 +23,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.unveilpatient.data.local.ConsentBlackBoxLedger
 import com.example.unveilpatient.data.local.ConsentBlackBoxRepository
+import com.example.unveilpatient.data.local.HealthRecordEntity
 import com.example.unveilpatient.data.local.UnveilDatabase
 import com.example.unveilpatient.doctor.protocol.DoctorDataRequest
 import com.unveil.core.crypto.UnveilCryptoV2
@@ -40,6 +41,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -134,7 +136,6 @@ class UnveilBleRepository(private val context: Context) {
     }
 
     private val gattServerCallback = object : BluetoothGattServerCallback() {
-        private val connectionInstanceToken = ++currentConnectionId
 
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
@@ -147,7 +148,6 @@ class UnveilBleRepository(private val context: Context) {
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (connectionInstanceToken != currentConnectionId) return
             val deviceName = try { device.name } catch (_: Exception) { null } ?: "Clinic Receiver"
             val deviceAddress = device.address
 
@@ -164,6 +164,8 @@ class UnveilBleRepository(private val context: Context) {
                     connectedDevice = null
                     activeSessionId = null
                     _connectedDeviceName.value = null
+                    sessionMaterial?.zeroize()
+                    sessionMaterial = null
                     chunkReassembler.clear()
                     pendingNotifyAck?.cancel()
                     _bleState.value = if (_isAdvertising.value) {
@@ -294,6 +296,32 @@ class UnveilBleRepository(private val context: Context) {
                     )
                     _receivedTakeHomePlan.value = plan
                     _statusDetail.value = "Received two-way take-home care plan from ${plan.doctorDisplayName}."
+
+                    // Persist Doctor Care Plan into Patient Room Database (Health Records)
+                    runCatching {
+                        val recordNotes = buildString {
+                            append("Biological Explanation:\n").append(plan.biologicalExplanation).append("\n\n")
+                            append("Recommended Follow-Up:\n").append(plan.recommendedFollowUp)
+                            if (plan.counselingReferralNote.isNotBlank()) {
+                                append("\n\nCounseling Care:\n").append(plan.counselingReferralNote)
+                            }
+                            if (plan.reassuranceNote.isNotBlank()) {
+                                append("\n\nReassurance:\n").append(plan.reassuranceNote)
+                            }
+                        }
+                        val db = UnveilDatabase.getInstance(context)
+                        db.healthRecordDao().insertRecord(
+                            HealthRecordEntity(
+                                title = "Care Plan - ${plan.doctorDisplayName} (${plan.clinicName})",
+                                category = "Previous Diagnoses",
+                                recordDate = if (plan.issuedAtMillis > 0) plan.issuedAtMillis else System.currentTimeMillis(),
+                                notes = recordNotes,
+                                includeInAiAnalysis = true
+                            )
+                        )
+                    }.onFailure { err ->
+                        Log.e(TAG, "Failed to persist Doctor take-home care plan into Room DB", err)
+                    }
                 }
                 UnveilProtocolV2.OP_EPHEMERAL_WIPED -> {
                     val receipt = jsonCodec.decodeFromString<WipeReceiptV2>(
@@ -397,8 +425,10 @@ class UnveilBleRepository(private val context: Context) {
                 maxChunkPayloadBytes = maxChunkPayload
             )
 
-            lastSentFrames.clear()
-            lastSentFrames.addAll(binaryFrames)
+            synchronized(lastSentFrames) {
+                lastSentFrames.clear()
+                lastSentFrames.addAll(binaryFrames)
+            }
 
             val db = UnveilDatabase.getInstance(context)
             ConsentBlackBoxRepository(db.consentBlackBoxDao()).appendEvent(
@@ -468,29 +498,51 @@ class UnveilBleRepository(private val context: Context) {
 
     private suspend fun retransmitMissingChunks(missingSeqs: List<Int>) {
         val device = connectedDevice ?: return
-        for (seq in missingSeqs) {
-            val frame = lastSentFrames.getOrNull(seq) ?: continue
+        val framesToRetransmit = synchronized(lastSentFrames) {
+            missingSeqs.mapNotNull { seq -> lastSentFrames.getOrNull(seq) }
+        }
+        for (frame in framesToRetransmit) {
             sendNotify(device, UnveilBleProtocol.DATA_CHARACTERISTIC_UUID, frame)
         }
     }
 
     private suspend fun sendNotify(device: BluetoothDevice, charUuid: java.util.UUID, frame: ByteArray) {
         notifyMutex.withLock {
-            val service = gattServer?.getService(UnveilBleProtocol.SERVICE_UUID) ?: return
+            val server = gattServer ?: return
+            val service = server.getService(UnveilBleProtocol.SERVICE_UUID) ?: return
             val char = service.getCharacteristic(charUuid) ?: return
-            val deferred = CompletableDeferred<Int>()
-            pendingNotifyAck = deferred
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gattServer?.notifyCharacteristicChanged(device, char, false, frame)
-            } else {
-                @Suppress("DEPRECATION")
-                char.value = frame
-                @Suppress("DEPRECATION")
-                gattServer?.notifyCharacteristicChanged(device, char, false)
+            var success = false
+            var attempts = 0
+            while (!success && attempts < 4) {
+                attempts++
+                val deferred = CompletableDeferred<Int>()
+                pendingNotifyAck = deferred
+
+                val queued = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val status = server.notifyCharacteristicChanged(device, char, false, frame)
+                    status == 0
+                } else {
+                    @Suppress("DEPRECATION")
+                    char.value = frame
+                    @Suppress("DEPRECATION")
+                    server.notifyCharacteristicChanged(device, char, false)
+                }
+
+                if (!queued) {
+                    pendingNotifyAck = null
+                    delay(60L)
+                    continue
+                }
+
+                val status = withTimeoutOrNull(1500L) { deferred.await() }
+                pendingNotifyAck = null
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    success = true
+                } else {
+                    delay(60L)
+                }
             }
-            withTimeoutOrNull(1500L) { deferred.await() }
-            pendingNotifyAck = null
         }
     }
 
@@ -509,8 +561,12 @@ class UnveilBleRepository(private val context: Context) {
         val hasConnectPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         } else true
+        val hasLegacyPermission = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else true
 
-        if (!hasAdvertisePermission || !hasConnectPermission) {
+        if (!hasAdvertisePermission || !hasConnectPermission || !hasLegacyPermission) {
             _bleState.value = BleConnectionState.PermissionRequired
             return false
         }
@@ -528,7 +584,12 @@ class UnveilBleRepository(private val context: Context) {
             _bleState.value = BleConnectionState.BleAdvertisingUnsupported
             return false
         }
-        _bleState.value = BleConnectionState.Ready
+        if (_bleState.value !is BleConnectionState.Connected &&
+            _bleState.value !is BleConnectionState.SecureSessionEstablished &&
+            _bleState.value !is BleConnectionState.Advertising
+        ) {
+            _bleState.value = BleConnectionState.Ready
+        }
         return true
     }
 
@@ -544,8 +605,14 @@ class UnveilBleRepository(private val context: Context) {
                 return
             }
             gattServer = server
-            server.clearServices()
 
+            val existingService = server.getService(UnveilBleProtocol.SERVICE_UUID)
+            if (existingService != null) {
+                executeStartAdvertising()
+                return
+            }
+
+            server.clearServices()
             val service = BluetoothGattService(
                 UnveilBleProtocol.SERVICE_UUID,
                 BluetoothGattService.SERVICE_TYPE_PRIMARY

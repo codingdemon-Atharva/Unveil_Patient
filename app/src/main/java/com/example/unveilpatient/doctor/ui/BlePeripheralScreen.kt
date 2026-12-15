@@ -99,7 +99,7 @@ fun BlePeripheralScreen(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
             } else {
-                true
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
             }
         )
     }
@@ -111,7 +111,7 @@ fun BlePeripheralScreen(
             permissions[Manifest.permission.BLUETOOTH_ADVERTISE] == true &&
                 permissions[Manifest.permission.BLUETOOTH_CONNECT] == true
         } else {
-            true
+            permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         }
         if (hasPermissions) {
             viewModel.checkBluetooth(context)
@@ -119,14 +119,22 @@ fun BlePeripheralScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (!hasPermissions && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            permissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.BLUETOOTH_ADVERTISE,
-                    Manifest.permission.BLUETOOTH_CONNECT,
-                    Manifest.permission.BLUETOOTH_SCAN
+        if (!hasPermissions) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.BLUETOOTH_ADVERTISE,
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN
+                    )
                 )
-            )
+            } else {
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    )
+                )
+            }
         } else {
             viewModel.checkBluetooth(context)
         }
@@ -238,6 +246,12 @@ fun BlePeripheralScreen(
                                     Manifest.permission.BLUETOOTH_ADVERTISE,
                                     Manifest.permission.BLUETOOTH_CONNECT,
                                     Manifest.permission.BLUETOOTH_SCAN
+                                )
+                            )
+                        } else {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION
                                 )
                             )
                         }
